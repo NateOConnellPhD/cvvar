@@ -1,7 +1,7 @@
 // lm and glm fits (glm.fit's IRLS, lm.fit), shared by src/glm.cpp and the block engine.
 #ifndef CVVAR_GLM_CORE_H
 #define CVVAR_GLM_CORE_H
-#include <RcppArmadillo.h>
+#include "linalg.h"
 #include <Rmath.h>
 #include <R_ext/RS.h>
 #include <cfloat>
@@ -156,14 +156,14 @@ inline GlmFit fit_irls(const arma::mat& X, const arma::vec& y, int fam, double e
       if (!have_old) { out.failed = true; return out; }
       out.converged = false; out.n_warn += 2; out.coef = coefold; out.mu = mu; return out;
     }
-    eta = X * start; for (arma::uword i = 0; i < n; ++i) mu[i] = linkinv(eta[i], fam);
+    eta = la::matvec_r(X, start); for (arma::uword i = 0; i < n; ++i) mu[i] = linkinv(eta[i], fam);
     dev = devsum();
     if (!std::isfinite(dev)) {
       if (!have_old) { out.failed = true; return out; }
       int ii = 1;
       while (!std::isfinite(dev)) {
         if (ii > maxit) { out.failed = true; return out; }
-        ++ii; start = (start + coefold) / 2.0; eta = X * start;
+        ++ii; start = (start + coefold) / 2.0; eta = la::matvec_r(X, start);
         for (arma::uword i = 0; i < n; ++i) mu[i] = linkinv(eta[i], fam);
         dev = devsum();
       }
@@ -174,7 +174,7 @@ inline GlmFit fit_irls(const arma::mat& X, const arma::vec& y, int fam, double e
       int ii = 1;
       while (!(valid_eta(eta, fam) && valid_mu(mu, fam))) {
         if (ii > maxit) { out.failed = true; return out; }
-        ++ii; start = (start + coefold) / 2.0; eta = X * start;
+        ++ii; start = (start + coefold) / 2.0; eta = la::matvec_r(X, start);
         for (arma::uword i = 0; i < n; ++i) mu[i] = linkinv(eta[i], fam);
       }
       boundary = true;

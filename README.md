@@ -9,7 +9,7 @@ A cross-validation estimate of predictive performance, an AUC from 10-fold CV, s
 remotes::install_github("NateOConnellPhD/cvvar")
 ```
 
-The package compiles C++ code. On macOS that needs Xcode's command line tools (`xcode-select --install`) and the GNU Fortran compiler from <https://mac.r-project.org/tools/>.
+The package compiles C++ code, so macOS needs Xcode's command line tools (`xcode-select --install`). Nothing else is needed: the package links no BLAS, LAPACK or Fortran library.
 
 ## Use
 
@@ -55,6 +55,10 @@ For each model and metric: the reported estimate (the mean of the `R` runs), its
 - `cv_design()`, `cv_design_loo()`: K-fold (optionally stratified by class) and leave-one-out, with leave-pair-out for the AUC.
 - `cv_metric()`: 27 built-in metrics, all computed in C++. Binary: Brier, log-loss, AUC, PR-AUC, Gini, ranking loss, misclassification, accuracy, sensitivity, specificity, balanced accuracy, precision, F1, MCC, absolute error, spherical score. Continuous: MSE, RMSE, MAE, R², Huber, pinball, log-cosh, MSLE, MAPE, Poisson and Gamma deviance. Or a loss of your own.
 - `wm_haven()`, `wm_ridge()`: working models.
+
+## Simulations
+
+The vignette `simulations` runs the simulations of O'Connell and Speiser (2026), the paper that introduces HAVEN, through the package's exported functions, as a user's analysis runs: `vignette("simulations", package = "cvvar")` after installing with `build_vignettes = TRUE`. The comparison with the bootstrap of Cai et al. (2025) is distributed with the paper's reproduction files, not with the package.
 
 ## Citation
 

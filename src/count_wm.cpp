@@ -8,9 +8,9 @@
 // a_s keeps the mean of y and phi_s the variance of y over the observed rows; s is chosen so that ridge's 10-fold CV
 // Poisson deviance on synthetic data matches the observed one.
 
-#include <RcppArmadillo.h>
+#include "linalg.h"
 #include <Rmath.h>
-// [[Rcpp::depends(RcppArmadillo)]]
+// [[Rcpp::depends(RcppArmadillo, RcppEigen)]]
 
 namespace {
 
@@ -80,7 +80,7 @@ bool newton_pois(const arma::mat& Zt, const arma::vec& y, double lambda, arma::v
     g /= dn;
     for (arma::uword a = 1; a <= q; ++a) { g[a] += lambda * th[a]; H(a, a) += lambda; }
     for (arma::uword c = 0; c < d; ++c) for (arma::uword rr = c + 1; rr < d; ++rr) H(c, rr) = H(rr, c);
-    if (!arma::solve(step, H, -g, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx)) return false;
+    if (!la::sym_solve(H, -g, step)) return false;
     if (arma::abs(step).max() < tol) { th += step; return true; }
     double slope = arma::dot(g, step), t = 1.0, fn = f, slack = 1e-12 * (1.0 + std::abs(f));
     for (int ls = 0; ls < 40; ++ls) {
@@ -115,14 +115,14 @@ Rcpp::List ridge_pois_path(const arma::mat& X, const arma::vec& y, int nlam = 10
   Std s = standardize_info(X); arma::mat Z = apply_std(X, s); const arma::uword n = y.n_elem, q = Z.n_cols, p = X.n_cols;
   double ybar = arma::mean(y);
   if (!(ybar > 0)) return Rcpp::List::create(Rcpp::Named("ok") = false);
-  double lmax = q > 0 ? arma::abs(Z.t() * (y - ybar)).max() / double(n) / 1e-3 : 1.0;
+  double lmax = q > 0 ? arma::abs(la::tmv(Z, arma::vec(y - ybar))).max() / double(n) / 1e-3 : 1.0;
   if (!(lmax > 0)) lmax = 1.0;
   arma::vec lam(nlam); for (int l = 0; l < nlam; ++l) lam[l] = lmax * std::pow(lmr, double(l) / double(nlam - 1));
   double nulldev = 0; for (arma::uword i = 0; i < n; ++i) nulldev += dev1(y[i], ybar);
   arma::vec th = start_theta(q, ybar); arma::mat Zt = Z.t(), coef(p + 1, nlam); std::vector<double> dr; int m = 0; bool ok = true;
   for (int l = 0; l < nlam; ++l) {
     ok = newton_pois(Zt, y, lam[l], th) && ok; coef.col(l) = to_original(th, s, p);
-    arma::vec eta = th[0] + Z * th.tail(q); double dv = 0; for (arma::uword i = 0; i < n; ++i) dv += dev1(y[i], ex(eta[i]));
+    arma::vec eta = th[0] + la::mv(Z, arma::vec(th.tail(q))); double dv = 0; for (arma::uword i = 0; i < n; ++i) dv += dev1(y[i], ex(eta[i]));
     dr.push_back(nulldev > 0 ? 1.0 - dv / nulldev : 0.0); m = l + 1;
     if (m >= 5 && (dr[l] - dr[l - 1] < fdev || dr[l] > devmax)) break;
   }
@@ -146,7 +146,7 @@ arma::mat ridge_pois_cv(const arma::mat& X, const arma::vec& y, const arma::vec&
       const arma::uword q = Zt.n_rows; arma::vec th = start_theta(q, yb);
       for (arma::uword l = 0; l < L; ++l) {
         newton_pois(Zt, ytr, lambda[l], th);
-        arma::vec eta = th[0] + Zte * th.tail(q);
+        arma::vec eta = th[0] + la::mv(Zte, arma::vec(th.tail(q)));
         for (arma::uword i = 0; i < te.n_elem; ++i) sd[l] += dev1(yte[i], ex(eta[i]));
       }
     }
@@ -212,7 +212,7 @@ Rcpp::NumericVector ridge_cal_pois(const arma::mat& X, const arma::vec& U, const
       arma::vec ytr = yy.elem(tr[k]); double yb = arma::mean(ytr); if (!(yb > 0)) { ok = false; break; }
       const arma::uword q = Z[k].n_rows; arma::vec th = warm[k].n_elem == q + 1 ? warm[k] : start_theta(q, yb);
       if (!newton_pois(Z[k], ytr, lambda, th)) { ok = false; break; }
-      warm[k] = th; arma::vec eta = th[0] + Zte[k] * th.tail(q);
+      warm[k] = th; arma::vec eta = th[0] + la::mv(Zte[k], arma::vec(th.tail(q)));
       for (arma::uword i = 0; i < te[k].n_elem; ++i) sd += dev1(yy[te[k][i]], ex(eta[i]));
     }
     if (ok) out[j] = sd / double(n);

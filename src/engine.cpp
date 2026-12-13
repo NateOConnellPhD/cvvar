@@ -85,7 +85,7 @@ void run_model(const Spec& sp, const arma::uvec& rows, const arma::vec& yb, cons
       if (f.rank < (int) Xb.n_cols) cnt[0]++;
       if (!f.converged) cnt[1]++;
       cnt[3] += f.n_warn;
-      arma::vec eta = Xb.rows(te) * f.coef; bool fin = true;
+      arma::vec eta = la::matvec_r(arma::mat(Xb.rows(te)), f.coef); bool fin = true;
       for (arma::uword r = 0; r < te.n_elem; ++r) { double m = glmcore::linkinv(eta[r], sp.fam); if (!std::isfinite(m)) fin = false; pred[te[r]] = m; }
       if (!fin) { for (arma::uword r : te) pred[r] = NA_REAL; cnt[2]++; }
     }
@@ -126,7 +126,7 @@ bool fit_all(const Spec& sp, const arma::mat& Xb, const arma::imat& cb, const ar
     if (!fit.converged) cnt[1]++;
     cnt[3] += fit.n_warn;
     if (cb.n_cols > 0 && !glmcore::factor_ok(cb, tr, held)) return false;
-    arma::vec eta = Xb * fit.coef;
+    arma::vec eta = la::matvec_r(Xb, fit.coef);
     for (arma::uword i = 0; i < a; ++i) { pall[i] = glmcore::linkinv(eta[i], sp.fam); if (!std::isfinite(pall[i])) return false; }
     return true;
   }

@@ -1,0 +1,189 @@
+## =================================================================================================
+## Jobs of the simulations of the HAVEN paper (O'Connell and Speiser, 2026, Efficient estimation of cross-validation variance):
+## the truth stage, one dataset, and the queue that runs them.
+## Every number comes from exported functions of cvvar; this file only organizes the runs and the files.
+## =================================================================================================
+
+SIM_MODEL_SEED <- 20261208L       # the seed every model fit starts from, for the whole analysis
+SIM_TRUTH_BATCH <- 25L
+
+sim_design <- function(cell) if (cell$K >= cell$n) cvvar::cv_design_loo() else cvvar::cv_design(cell$K, stratified = cell$fold_rule == "stratified")
+sim_half <- function(cell) if (cell$K >= cell$n) cell$n %/% 2L else as.integer(cell$K * (cell$n %/% (2L * cell$K)))
+sim_metrics <- function(part) if (part == "binary") c("brier", "logloss", "auc") else c("mse", "mae", "r2")
+sim_R0 <- function(cell) if (cell$K >= cell$n) 1L else 20L
+
+## The models of a cell as cv_models, built from fits on a template dataset. The cv_model is the procedure, so
+## it does not depend on which dataset it was built from.
+## The template is drawn at a size at least 1000, where every model's fit exists.
+sim_cell_models <- function(cell, models = cell$models) {
+  do.call(RNGkind, as.list(SIM_RNG_KIND)); set.seed(1L); d <- sim_gen_data(cell, n = max(cell$n, 1000L)); df <- sim_frame(d, cell$part)
+  fits <- sim_fit_models(df, cell$part, models)
+  stats::setNames(lapply(names(fits), function(nm) cvvar::as_cv_model(sim_as_model(fits[[nm]], df, nm), df, name = nm)), names(fits))
+}
+
+## ---- truth stage --------------------------------------------------------------------------------
+## V_n: the variance of one run over truth datasets at n, one run each; the target is its mean.
+## V_h: the same at the half, for the true ratio kappa(P) = V_n / V_h.
+## N_n: over M_noise further datasets, half the squared difference of two runs with independent partitions.
+## Product population: V_n and V_h from Mx covariate samples with Ry outcome vectors each (nested truth).
+sim_truth_tasks <- function(cell) {
+  batches <- function(what, M) { st <- seq.int(1L, M, by = SIM_TRUTH_BATCH); lapply(st, function(a) list(type = "truth", key = cell$key, what = what, first = a, last = min(a + SIM_TRUTH_BATCH - 1L, M))) }
+  extra <- unlist(lapply(cell$truth_sizes, function(N) batches(paste0("Vsize", N), cell$Mtruth)), recursive = FALSE)     # lower layers (depth)
+  if (cell$truth_kind == "nested") c(batches("nested_n", cell$Mx), batches("nested_h", cell$Mx), if (cell$K < cell$n) batches("noise", cell$M_noise), extra)
+  else c(batches("Vn", cell$Mtruth), batches("Vh", cell$Mtruth), if (cell$K < cell$n) batches("noise", cell$M_noise), extra)
+}
+sim_truth_file <- function(dir, key) file.path(dir, "truth", paste0(key, ".rds"))
+sim_truth_batch_file <- function(dir, t) file.path(dir, "truth_batches", sprintf("%s__%s__%04d_%04d.rds", t$key, t$what, t$first, t$last))
+
+## fold labels of a truth run: the fixed assignment, or stratified folds drawn from the
+## generator's state after the data, or leave-one-out
+sim_truth_folds <- function(cell, y, N) {
+  if (cell$K >= N) return(seq_len(N))
+  if (cell$fold_rule == "fixed") return(sim_fixed_folds(N, cell$K))
+  if (cell$fold_rule == "random") return(sample(rep(seq_len(cell$K), length.out = N)))
+  f <- integer(N); for (cl in unique(y)) { ii <- which(y == cl); f[ii] <- suppressWarnings(sample(rep(sample(seq_len(cell$K)), length.out = length(ii)))) }; f
+}
+
+sim_truth_batch <- function(cell, t) {
+  do.call(RNGkind, as.list(SIM_RNG_KIND))
+  models <- sim_cell_models(cell); design <- sim_design(cell); mt <- sim_metrics(cell$part); ts <- as.double(sim_truth_seed(cell))
+  N_of <- function(what) if (what %in% c("Vh", "nested_h")) sim_half(cell) else cell$n
+  run <- function(df, folds = NULL, seed = NULL) cvvar::cv_run(models, df[, setdiff(names(df), "y"), drop = FALSE], df$y, design, mt, folds = folds,
+                                                                 seed = seed, model_seed = SIM_MODEL_SEED)$est
+  ids <- seq.int(t$first, t$last)
+  out <- lapply(ids, function(a) {
+    if (t$what %in% c("Vn", "Vh") || startsWith(t$what, "Vsize")) {
+      N <- if (startsWith(t$what, "Vsize")) as.integer(sub("Vsize", "", t$what, fixed = TRUE)) else N_of(t$what)
+      off <- if (t$what == "Vh") 100000 else if (startsWith(t$what, "Vsize")) 300000 + 100000 * match(N, cell$truth_sizes) else 0
+      set.seed(sim_safe_seed(ts + 104729 * (a + off))); d <- sim_gen_data(cell, n = N); f <- sim_truth_folds(cell, d$y, N)
+      run(sim_frame(d, cell$part), folds = f)
+    } else if (t$what == "noise") {
+      s0 <- ts + 104729 * (a + 200000); set.seed(sim_safe_seed(s0)); df <- sim_frame(sim_gen_data(cell), cell$part)
+      r1 <- run(df, seed = sim_safe_seed(s0 + 1)); r2 <- run(df, seed = sim_safe_seed(s0 + 2)); (r1 - r2)^2 / 2
+    } else {                                                                                   # nested: one covariate sample, Ry outcome vectors
+      N <- N_of(t$what); off <- if (t$what == "nested_h") 100000 else 0
+      set.seed(sim_safe_seed(ts + 104729 * (a + off))); X <- sim_make_X(N, cell$xlaw, cell$p_noise); f <- sim_truth_folds(list(K = cell$K, fold_rule = "fixed", n = cell$n), NULL, N)
+      if (cell$part == "binary") p <- sim_clamp_prob(sim_p_from_X(cell$dgm, X), eps = 1e-8) else { m <- sim_m_from_X(cell$dgm, X); s <- sim_sigma_from_X(cell$dgm, X) }
+      R <- lapply(seq_len(cell$Ry), function(r) {
+        y <- if (cell$part == "binary") sim_draw_y(p, max_tries = 1000L) else m + s * sim_draw_eps(N, cell$elaw, X)
+        if (is.null(y)) stop("The true law could not produce enough of each class.")
+        run(sim_frame(list(X = X, y = y), cell$part), folds = f) })
+      simplify2array(R)
+    }
+  })
+  list(task = t, values = out)
+}
+
+## Aggregate a cell's truth batches into its truth file.
+sim_truth_aggregate <- function(cell, dir) {
+  tasks <- sim_truth_tasks(cell); files <- vapply(tasks, function(t) sim_truth_batch_file(dir, t), "")
+  if (!all(file.exists(files))) return(NULL)
+  B <- lapply(files, readRDS); what <- vapply(B, function(b) b$task$what, "")
+  stack <- function(w) do.call(c, lapply(B[what == w], `[[`, "values"))
+  arr <- function(v) simplify2array(v)                                         # models x metrics x datasets
+  vr <- function(A) apply(A, c(1, 2), stats::var, na.rm = TRUE); mn <- function(A) apply(A, c(1, 2), mean, na.rm = TRUE)
+  nested <- function(v) {                                                      # v: list of models x metrics x Ry arrays
+    A <- simplify2array(v); mx <- apply(A, c(1, 2, 4), mean, na.rm = TRUE); vx <- apply(A, c(1, 2, 4), stats::var, na.rm = TRUE)
+    EV <- apply(vx, c(1, 2), mean, na.rm = TRUE); Q <- apply(mx, c(1, 2), stats::var, na.rm = TRUE) - EV / cell$Ry
+    list(V = EV + Q, mean = apply(A, c(1, 2), mean, na.rm = TRUE), EV = EV, Q = Q)
+  }
+  if (cell$truth_kind == "nested") { tn <- nested(stack("nested_n")); th <- nested(stack("nested_h")); Vn <- tn$V; Vh <- th$V; target <- tn$mean }
+  else { An <- arr(stack("Vn")); Ah <- arr(stack("Vh")); Vn <- vr(An); Vh <- vr(Ah); target <- mn(An) }
+  Nn <- if (cell$K < cell$n) mn(arr(stack("noise"))) else Vn * 0
+  R0 <- sim_R0(cell)
+  V_at <- lapply(cell$truth_sizes, function(N) vr(arr(stack(paste0("Vsize", N))))); names(V_at) <- as.character(cell$truth_sizes)
+  tr <- list(key = cell$key, cell = cell, V_n = Vn, V_h = Vh, V_at = V_at, N_n = Nn, R0 = R0, V_nR0 = Vn - (1 - 1 / R0) * Nn, target = target,
+             kappa_P = Vn / Vh, model_seed = SIM_MODEL_SEED, version = as.character(utils::packageVersion("cvvar")))
+  dir.create(file.path(dir, "truth"), showWarnings = FALSE, recursive = TRUE)
+  sim_put(tr, sim_truth_file(dir, cell$key)); tr
+}
+
+## ---- one dataset --------------------------------------------------------------------------------
+sim_dataset_file <- function(dir, key, index) file.path(dir, "datasets", sprintf("%s__i%03d.rds", key, index))
+
+## Fit the cell's models to dataset `index` as a user would, then call haven() on the fits. The stored file holds
+## the raw runs, the scored result, and the version of cvvar that made them.
+sim_run_dataset <- function(cell, index, dir, B = 50L, RQ = 100L, layers = NULL, S = NULL, check = FALSE, versions = NULL) {
+  f <- sim_dataset_file(dir, cell$key, index); if (file.exists(f)) return(TRUE)
+  t0 <- proc.time()[["elapsed"]]
+  ds <- sim_dataset(cell, index)
+  fits <- sim_fit_models(ds$df, cell$part, cell$models, quiet = TRUE)
+  ## A model whose fit to this dataset fails (e.g. the lasso's inner folds with a single case) is still a procedure HAVEN
+  ## evaluates: it is passed as the cv_model of the same call built on a template dataset, and its failed fits on training
+  ## sets leave those runs undefined.
+  failed <- names(fits)[vapply(fits, inherits, TRUE, "sim_failed_fit")]
+  if (length(failed)) { tm <- sim_cell_models(cell, failed); for (m in failed) fits[[m]] <- tm[[m]] }
+  fits <- stats::setNames(lapply(names(fits), function(nm) sim_as_model(fits[[nm]], ds$df, nm)), names(fits))
+  hv <- cvvar::haven(fits, ds$df, design = sim_design(cell), R = sim_R0(cell), metric = sim_metrics(cell$part), B = B, RQ = RQ,
+                     wm = cvvar::wm_haven(), seed = ds$seed, model_seed = SIM_MODEL_SEED, partitions = if (is.null(ds$folds)) NULL else list(ds$folds),
+                     fold_seed = sim_fold_seed(cell), layers = layers, S = S, check = check, keep_runs = TRUE, outcome = "y")
+  ## versions scored at other budgets from the same runs (depth study, second layer), in the job that made the runs
+  scored <- lapply(versions, function(v) do.call(cvvar::haven_score, c(list(runs = hv$runs), v)))
+  hv$runs$working_model$xgen$X <- NULL; hv$runs$working_model$xgen$D <- NULL     # regenerated from the dataset's seed
+  pkg <- utils::packageDescription("cvvar")
+  rg <- if (requireNamespace("ranger", quietly = TRUE)) utils::packageDescription("ranger") else list(Version = NA_character_)
+  sim_put(list(key = cell$key, index = index, cell = cell, haven = hv, versions = scored, minutes = (proc.time()[["elapsed"]] - t0) / 60, full_data_fit_failed = failed,
+               cvvar_version = pkg$Version, cvvar_commit = cvvar:::.cvvar_commit(pkg),
+               ranger_version = rg$Version, ranger_commit = if (is.null(rg$RemoteSha)) NA_character_ else rg$RemoteSha,
+               created = format(Sys.time())), f)
+  TRUE
+}
+
+sim_put <- function(obj, f) { dir.create(dirname(f), showWarnings = FALSE, recursive = TRUE); tmp <- paste0(f, ".tmp", Sys.getpid()); saveRDS(obj, tmp); file.rename(tmp, f) }
+
+## ---- the queue ----------------------------------------------------------------------------------
+## One future per task, at most `workers` at a time. A line is printed when each task finishes and a status line
+## every `heartbeat` minutes when none has. Three failures before any success stop the run. A task that fails is
+## not saved; running the driver again retries it.
+sim_execute <- function(task, cells, dir, opts) {
+  for (v in c("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")) do.call(Sys.setenv, stats::setNames(list("1"), v))
+  op <- options(cvvar.worker = TRUE); on.exit(options(op))     # one thread per model fit (ranger), as in cvvar's own workers
+
+  src <- system.file("simulations", package = "cvvar")
+  for (f in c("populations.R", "models.R", "jobs.R")) sys.source(file.path(src, f), envir = environment())
+  cell <- cells[[task$key]]
+  if (task$type == "truth") { f <- sim_truth_batch_file(dir, task); if (file.exists(f)) return(TRUE); sim_put(sim_truth_batch(cell, task), f); return(TRUE) }
+  pick <- function(v) if (is.list(v)) v[[task$key]] else v
+  sim_run_dataset(cell, task$index, dir, B = pick(opts$B), RQ = pick(opts$RQ), layers = opts$layers[[task$key]], S = opts$S[[task$key]],
+                  check = isTRUE(opts$check), versions = opts$versions[[task$key]])
+}
+
+sim_dispatch <- function(queue, cells, dir, opts, workers, heartbeat = 5) {
+  run <- list(); done <- 0L; bad <- character(0); t0 <- Sys.time(); last <- Sys.time(); n_todo <- length(queue)
+  id <- function(j) if (j$type == "truth") sprintf("%s truth %s %d-%d", j$key, j$what, j$first, j$last) else sprintf("%s #%03d", j$key, j$index)
+  stamp <- function() format(Sys.time(), "%m-%d %H:%M:%S")
+  while (length(queue) || length(run)) {
+    while (length(queue) && length(run) < workers) {
+      j <- queue[[1]]; queue <- queue[-1]
+      run[[id(j)]] <- future::future(tryCatch(sim_execute(task, cells, dir, opts), error = function(e) paste0(id, ": ", conditionMessage(e))),
+                                     seed = NULL, packages = "cvvar",
+                                     globals = list(sim_execute = sim_execute, task = j, cells = cells, dir = dir, opts = opts, id = id(j)))
+    }
+    fin <- names(run)[vapply(run, function(x) tryCatch(future::resolved(x), error = function(e) TRUE), TRUE)]
+    for (f in fin) {
+      st <- tryCatch(future::value(run[[f]]), error = function(e) paste0(f, ": ", conditionMessage(e))); run[[f]] <- NULL; done <- done + 1L
+      if (isTRUE(st)) cat(sprintf("  [%s] finished %s (%d of %d; %s)\n", stamp(), f, done, n_todo, format(round(Sys.time() - t0, 1))))
+      else { bad <- c(bad, as.character(st)[1]); cat(sprintf("  [%s] FAILED %s\n", stamp(), as.character(st)[1])) }
+      utils::flush.console(); last <- Sys.time()
+      if (length(bad) >= 3L && done == length(bad)) stop("The first three tasks failed. First error: ", bad[1], call. = FALSE)
+    }
+    if (!length(fin)) {
+      if (as.numeric(difftime(Sys.time(), last, units = "mins")) >= heartbeat) {
+        cat(sprintf("  [%s] running %d, waiting %d, finished %d of %d\n", stamp(), length(run), length(queue), done, n_todo)); utils::flush.console(); last <- Sys.time() }
+      Sys.sleep(1)
+    }
+  }
+  bad
+}
+
+## The simulations run on Nate's fork of ranger (github.com/NateOConnellPhD/ranger, branch fast-grow): the same forests,
+## grown faster. Every dataset file records the ranger version and commit. Stop here if another ranger is installed.
+sim_check_ranger <- function() {
+  if (isTRUE(getOption("cvvar.sim_any_ranger"))) return(invisible(TRUE))
+  d <- tryCatch(utils::packageDescription("ranger"), error = function(e) NULL)
+  fork <- !is.null(d) && identical(d$RemoteUsername, "NateOConnellPhD") && identical(d$RemoteRepo, "ranger")
+  if (!fork) stop("The simulations need the ranger fork. Install it with\n  remotes::install_github(\"NateOConnellPhD/ranger@fast-grow\")\n",
+                  "then restart R. Installed now: ranger ", if (is.null(d)) "none" else d$Version, call. = FALSE)
+  invisible(TRUE)
+}
+sim_check_ranger()

@@ -1,0 +1,113 @@
+---
+title: "Simulations of the HAVEN paper"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Simulations of the HAVEN paper}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(eval = FALSE, collapse = TRUE)
+```
+
+This vignette runs the simulations of O'Connell and Speiser (2026), *Efficient estimation of cross-validation variance*, the paper that introduces HAVEN. The simulations run through cvvar exactly as a user's analysis does: each model is fit to a dataset with its own package, and the fits are passed to `haven()`. None of the chunks below is run when the vignette is built, because the full simulations take days on a workstation.
+
+## Before running
+
+The forests are fit by `ranger`. The simulations use the fork at `NateOConnellPhD/ranger`, which grows the same forests faster, and the drivers stop if another `ranger` is installed. Installing cvvar from GitHub with its dependencies installs the fork:
+
+```{r}
+remotes::install_github("NateOConnellPhD/cvvar", dependencies = TRUE, build_vignettes = TRUE)
+```
+
+Every run, truth file and table is written to one output folder. It is `cvvar_simulations` in the working directory unless it is set before a driver is sourced:
+
+```{r}
+options(cvvar.sim_dir = "path/to/output")
+```
+
+The drivers run in parallel on all cores but one, through `future`, and they are resumable: each finished dataset and truth batch is stored in a file of its own, so sourcing a driver again continues where it stopped.
+
+## The code
+
+The code is installed with the package:
+
+```{r}
+system.file("simulations", package = "cvvar")
+```
+
+| File | What it holds |
+|---|---|
+| `populations.R` | the covariate distributions, the binary and continuous populations, the grid cells and the seed of every dataset |
+| `models.R` | the models, fit as a user fits them |
+| `jobs.R` | the truth stage, one dataset through `haven()`, and the queue that runs them in parallel |
+| `tables.R` | the tables of the simulation section |
+| `main_grid.R` | driver: the 44 cells of each grid and the cells outside them |
+| `second_layer.R` | driver: grid cells with a second layer, for the check of depth two |
+| `depth_study.R` | driver: the depth study |
+
+## One dataset
+
+A dataset of a cell is regenerated from its seed, its models are fit to it, and `haven()` is called on the fits. This is what the drivers do for every dataset (`sim_run_dataset()` in `jobs.R`, which also stores the runs):
+
+```{r}
+library(cvvar)
+src <- system.file("simulations", package = "cvvar")
+for (f in c("populations.R", "models.R", "jobs.R")) source(file.path(src, f))
+
+cell <- sim_build_cells("binary")[["additive__copula__K5__fixed__noise0__250"]]
+ds   <- sim_dataset(cell, index = 1)
+fits <- sim_fit_models(ds$df, cell$part, cell$models)    # glm, cv.glmnet, 7-NN, rpart, ranger
+fits <- sapply(names(fits), function(m) sim_as_model(fits[[m]], ds$df, m), simplify = FALSE)
+
+hv <- haven(fits, ds$df, design = sim_design(cell), R = sim_R0(cell), metric = sim_metrics(cell$part),
+            B = 50, RQ = 100, seed = ds$seed, model_seed = SIM_MODEL_SEED,
+            partitions = if (is.null(ds$folds)) NULL else list(ds$folds),
+            fold_seed = sim_fold_seed(cell), outcome = "y")
+hv
+```
+
+The models are logistic or linear regression, the lasso by `cv.glmnet` with three inner folds predicted at `lambda.min`, the seven-nearest-neighbor rule as a `cv_model`, a tree by `rpart` and a probability forest of 150 trees by `ranger`.
+
+## The truth
+
+For each cell, the truth is computed by `cv_run()` on independent datasets of the population: the variance of one run at `n` and at the half, the split noise from pairs of runs with independent partitions, and the target, the mean of one run. The variance of the reported estimate, the mean of 20 runs, is `V_n - (19/20) N_n`.
+
+## The main grid
+
+The 44 cells of each grid (binary and continuous), with 100 datasets each, and the cells outside the grid (complexity gap, leave-one-out, the lasso at `n = 1000` and `2000` with `1.2n` noise columns), with 50 datasets each. HAVEN uses 20 runs, 50 splits and 100 synthetic datasets. At the end the driver prints the tables of the simulation section and saves them with every line in `cvvar_main_grid_results.rds`.
+
+```{r}
+source(system.file("simulations", "main_grid.R", package = "cvvar"))
+```
+
+## The check of depth two
+
+The complexity-gap cells and the cells with twenty noise columns, run with a second layer at a quarter of the sample, on the same datasets as the main grid:
+
+```{r}
+source(system.file("simulations", "second_layer.R", package = "cvvar"))
+```
+
+## The depth study
+
+Six populations with independent standard normal covariates, five with a continuous outcome (a mean of products of covariate pairs, or a linear mean, at a population R^2 of 0.9 or 0.5) and one with a binary outcome (Bayes AUC 0.90), evaluated by the seven-nearest-neighbor rule at `n = 250`, `500` and `1000`, 200 datasets each, and scored at depth two and depth four from the same runs. A timing run of two datasets prints the minutes per dataset first:
+
+```{r}
+options(cvvar.sim_timing_only = TRUE)
+source(system.file("simulations", "depth_study.R", package = "cvvar"))
+
+options(cvvar.sim_timing_only = FALSE)
+source(system.file("simulations", "depth_study.R", package = "cvvar"))
+```
+
+## The comparison with the bootstrap
+
+The comparison with the bootstrap of Cai et al. (2025) is not part of the package. Its code is distributed with the paper's reproduction files.
+
+## References
+
+Cai, B., Pellegrini, F., Pang, M., de Moor, C., Shen, C., Charu, V. and Tian, L. (2025). Bootstrapping the cross-validation estimate. *Annals of Applied Statistics* 19(4).
+
+O'Connell, N. S. and Speiser, J. L. (2026). Efficient estimation of cross-validation variance. Manuscript in preparation.

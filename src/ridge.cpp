@@ -7,9 +7,11 @@
 // warm-started along a decreasing penalty path. Coefficients are returned on the original scale.
 //
 // Continuous outcome: ridge least squares in closed form through the SVD.
+//
+// Solves, decompositions and large products are Eigen's (linalg.h).
 
-#include <RcppArmadillo.h>
-// [[Rcpp::depends(RcppArmadillo)]]
+#include "linalg.h"
+// [[Rcpp::depends(RcppArmadillo, RcppEigen)]]
 
 namespace {
 
@@ -115,7 +117,7 @@ bool newton_logit_t(const arma::mat& Zt, const arma::vec& y, double lambda, arma
     W.g /= dn; for (arma::uword c = 0; c < d; ++c) for (arma::uword r = c; r < d; ++r) W.H(r, c) /= dn;
     for (arma::uword a = 1; a <= q; ++a) { W.g[a] += lambda * theta[a]; W.H(a, a) += lambda; }
     for (arma::uword c = 0; c < d; ++c) for (arma::uword r = c + 1; r < d; ++r) W.H(c, r) = W.H(r, c);
-    if (!arma::solve(W.step, W.H, -W.g, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx)) return false;
+    if (!la::sym_solve(W.H, -W.g, W.step)) return false;
     }
     if (arma::abs(W.step).max() < tol) { theta += W.step; return true; }     // converged: the last Newton step is taken whole
     double slope = arma::dot(W.g, W.step), t = 1.0, fnew = f, slack = 1e-12 * (1.0 + std::abs(f));
@@ -147,25 +149,23 @@ bool dual_step(const arma::mat& Zt, const arma::mat& K, const arma::vec& y, cons
     w[i] = std::max(pi * (1.0 - pi), 1e-12); r[i] = y[i] - pi;
   }
   const arma::vec beta = theta.tail(q);
-  const arma::vec gb = -(Zt * r) / dn + lambda * beta, h = (Zt * w) / dn;
+  const arma::vec gb = -la::mv(Zt, r) / dn + lambda * beta, h = la::mv(Zt, w) / dn;
   const double g0 = -arma::accu(r) / dn, c = arma::accu(w) / dn;
-  // M factored in place by LAPACK's Cholesky (lower triangle) and both right-hand sides solved with the factor
-  static thread_local arma::mat M, sol;
-  M = K; for (arma::uword i = 0; i < n; ++i) M(i, i) += (dn * lambda) / w[i];
-  const arma::vec Zh = (K * w) / dn, Zg = -(K * r) / dn + lambda * (eta - theta[0]);
-  sol.set_size(n, 2); sol.col(0) = Zg; sol.col(1) = Zh;
-  char uplo = 'L'; arma::blas_int nn = arma::blas_int(n), nrhs = 2, info = 0;
-  arma::lapack::potrf(&uplo, &nn, M.memptr(), &nn, &info);
-  if (info != 0) return false;
-  arma::lapack::potrs(&uplo, &nn, &nrhs, M.memptr(), &nn, sol.memptr(), &nn, &info);
-  if (info != 0) return false;
-  const arma::vec m1 = sol.col(0), m2 = sol.col(1);
+  // M = K + n lambda W^-1 factored by Cholesky, and both right-hand sides solved with the factor
+  static thread_local Eigen::MatrixXd M, sol; static thread_local Eigen::LLT<Eigen::MatrixXd> llt;
+  M = la::cm(K); for (arma::uword i = 0; i < n; ++i) M(i, i) += (dn * lambda) / w[i];
+  const arma::vec Zh = la::mv(K, w) / dn, Zg = -la::mv(K, r) / dn + lambda * (eta - theta[0]);
+  sol.resize(n, 2); sol.col(0) = la::cv(Zg); sol.col(1) = la::cv(Zh);
+  llt.compute(M); if (llt.info() != Eigen::Success) return false;
+  llt.solveInPlace(sol);
+  if (!sol.allFinite()) return false;
+  const arma::vec m1(sol.col(0).data(), n), m2(sol.col(1).data(), n);
   // h' A^-1 g_b and h' A^-1 h, using h' Z' m = (Z h)' m
   const double hAg = (arma::dot(h, gb) - arma::dot(Zh, m1)) / lambda, hAh = (arma::dot(h, h) - arma::dot(Zh, m2)) / lambda;
   const double den = c - hAh;
   if (!(den > 0) || !std::isfinite(den)) return false;
   const double d0 = (-g0 + hAg) / den;
-  const arma::vec db = -((gb + d0 * h) - Zt * (m1 + d0 * m2)) / lambda;
+  const arma::vec db = -((gb + d0 * h) - la::mv(Zt, arma::vec(m1 + d0 * m2))) / lambda;
   g.set_size(q + 1); g[0] = g0; g.tail(q) = gb;
   step.set_size(q + 1); step[0] = d0; step.tail(q) = db;
   return std::isfinite(d0) && db.is_finite();
@@ -185,7 +185,7 @@ void path_start(const arma::mat& Zt, const arma::vec& y, double lambda, const ar
 }
 
 // The Gram matrix of the training rows when the dual step pays (more columns than rows), else empty
-arma::mat gram_if_wide(const arma::mat& Zt) { return Zt.n_rows > Zt.n_cols ? arma::mat(Zt.t() * Zt) : arma::mat(); }
+arma::mat gram_if_wide(const arma::mat& Zt) { return Zt.n_rows > Zt.n_cols ? la::gram_t(Zt) : arma::mat(); }
 inline const arma::mat* gram_ptr(const arma::mat& K) { return K.n_elem ? &K : nullptr; }
 
 // Coefficients on the original scale from standardized ones.
@@ -214,7 +214,7 @@ Rcpp::List ridge_logit_path(const arma::mat& X, const arma::vec& y, const arma::
     conv[l] = newton_logit_t(Zt, y, lambda[l], theta, 100, 1e-8, gram_ptr(K));
     prev = last; last = theta;
     coef.col(l) = to_original(theta, s, p);
-    arma::vec eta = theta[0] + Z * theta.tail(q); double d = 0.0;
+    arma::vec eta = theta[0] + la::mv(Z, arma::vec(theta.tail(q))); double d = 0.0;
     for (arma::uword i = 0; i < y.n_elem; ++i) d += 2.0 * (lse0(eta[i]) - y[i] * eta[i]);
     dev[l] = 1.0 - d / nulldev;
   }
@@ -229,7 +229,7 @@ Rcpp::List ridge_logit_glmnet_path(const arma::mat& X, const arma::vec& y, int n
                                    double fdev = 1e-5, double devmax = 0.999) {
   Std s = standardize_info(X, true); arma::mat Z = apply_std(X, s); const arma::uword n = y.n_elem, q = Z.n_cols, p = X.n_cols;
   double ybar = arma::mean(y); arma::vec r = y - ybar;
-  double lmax = q > 0 ? arma::abs(Z.t() * r).max() / double(n) / 1e-3 : 1.0;
+  double lmax = q > 0 ? arma::abs(la::tmv(Z, r)).max() / double(n) / 1e-3 : 1.0;
   arma::vec lam(nlam); for (int l = 0; l < nlam; ++l) lam[l] = lmax * std::pow(lmr, double(l) / double(nlam - 1));
   arma::vec theta(q + 1, arma::fill::zeros); theta[0] = std::log(ybar / (1.0 - ybar)); arma::mat Zt = Z.t();
   double nulldev = 0.0; for (arma::uword i = 0; i < n; ++i) nulldev += -2.0 * (y[i] * std::log(ybar) + (1 - y[i]) * std::log(1 - ybar));
@@ -240,7 +240,7 @@ Rcpp::List ridge_logit_glmnet_path(const arma::mat& X, const arma::vec& y, int n
     ok = newton_logit_t(Zt, y, lam[l], theta, 100, 1e-8, gram_ptr(K)) && ok;
     prev = last; last = theta;
     coef.col(l) = to_original(theta, s, p);
-    arma::vec eta = theta[0] + Z * theta.tail(q); double d = 0.0;
+    arma::vec eta = theta[0] + la::mv(Z, arma::vec(theta.tail(q))); double d = 0.0;
     for (arma::uword i = 0; i < n; ++i) d += 2.0 * (lse0(eta[i]) - y[i] * eta[i]);
     dr.push_back(1.0 - d / nulldev); m = l + 1;
     if (m >= 5) { if (dr[l] - dr[l - 1] < fdev || dr[l] > devmax) break; }   // glmnet lognet: absolute gain
@@ -269,7 +269,7 @@ arma::mat ridge_logit_cv_path(const arma::mat& X, const arma::vec& y, const arma
         if (l >= 2) path_start(Zt, ytr, lambda[l], prev, theta);
         newton_logit_t(Zt, ytr, lambda[l], theta, 100, 1e-8, gram_ptr(Kg));
         prev = last; last = theta;
-        arma::vec eta = theta[0] + Zte * theta.tail(q);
+        arma::vec eta = theta[0] + la::mv(Zte, arma::vec(theta.tail(q)));
         for (arma::uword i = 0; i < te.n_elem; ++i) { double e = yte[i] - expit(eta[i]); sse[l] += e * e; }
       }
     }
@@ -311,7 +311,7 @@ Rcpp::NumericVector ridge_cal_brier(const arma::mat& X, const arma::vec& U, cons
         arma::vec theta;
         if (warm[k].n_elem == q + 1) theta = warm[k]; else { theta.zeros(q + 1); double yb = arma::mean(ytr); theta[0] = std::log(yb / (1 - yb)); }
         if (!newton_logit_t(Z[k], ytr, lambda, theta, 100, 1e-8, gram_ptr(G[k]))) { ok = false; break; }
-        warm[k] = theta; ylast[k] = ytr; etalast[k] = theta[0] + Zte[k] * theta.tail(q);
+        warm[k] = theta; ylast[k] = ytr; etalast[k] = theta[0] + la::mv(Zte[k], arma::vec(theta.tail(q)));
       }
       const arma::vec& eta = etalast[k];
       for (arma::uword i = 0; i < te[k].n_elem; ++i) { double e = yy[te[k][i]] - expit(eta[i]); sse += e * e; }
@@ -329,7 +329,7 @@ Rcpp::List ridge_ls_cv(const arma::mat& X, const arma::vec& y, const arma::imat&
   const arma::uword n = y.n_elem, p = X.n_cols, nrep = foldid.n_cols;
   Std sa = standardize_info(X, false); arma::mat Z = apply_std(X, sa);
   arma::mat Ua, Va; arma::vec da;
-  if (Z.n_cols == 0 || !arma::svd_econ(Ua, da, Va, Z, "both", "dc")) return Rcpp::List::create(Rcpp::Named("ok") = false);
+  if (Z.n_cols == 0 || !la::svd_thin(Z, Ua, da, Va)) return Rcpp::List::create(Rcpp::Named("ok") = false);
   double dmax2 = da.max() * da.max();
   if (!std::isfinite(dmax2) || dmax2 <= 0) return Rcpp::List::create(Rcpp::Named("ok") = false);
   arma::vec lam(nlam); for (int l = 0; l < nlam; ++l) lam[l] = dmax2 * std::pow(10.0, 3.0 - 8.0 * double(l) / double(nlam - 1));
@@ -345,20 +345,20 @@ Rcpp::List ridge_ls_cv(const arma::mat& X, const arma::vec& y, const arma::imat&
       for (arma::uword j = 0; j < sd.n_elem; ++j) if (!(sd[j] > 0) || !std::isfinite(sd[j])) sd[j] = 1.0;
       A.each_row() -= mu; A.each_row() /= sd; B.each_row() -= mu; B.each_row() /= sd;
       double yb = arma::mean(y.elem(tr)); arma::mat U1, V1; arma::vec d1;
-      if (!arma::svd_econ(U1, d1, V1, A, "both", "dc")) continue;
+      if (!la::svd_thin(A, U1, d1, V1)) continue;
       arma::uvec kd = arma::find(d1 > 1e-10 * d1.max()); arma::vec d = d1.elem(kd); arma::mat U = U1.cols(kd), V = V1.cols(kd);
-      arma::vec Av = U.t() * (y.elem(tr) - yb); arma::mat BV = B * V; arma::vec yte = y.elem(te);
+      arma::vec Av = la::tmv(U, arma::vec(y.elem(tr) - yb)); arma::mat BV = la::mm(B, V); arma::vec yte = y.elem(te);
       for (int l = 0; l < nlam; ++l) {
-        arma::vec f = Av % d / (d % d + lam[l]); arma::vec pred = yb + BV * f;
+        arma::vec f = Av % d / (d % d + lam[l]); arma::vec pred = yb + la::mv(BV, f);
         sse(r, l) += arma::accu(arma::square(yte - pred));
       }
     }
   }
   arma::rowvec cvm = arma::mean(sse, 0) / double(n); arma::uword j = cvm.index_min(); double lj = lam[j];
   arma::uvec kd = arma::find(da > 1e-10 * da.max()); arma::vec d = da.elem(kd); arma::mat U = Ua.cols(kd), V = Va.cols(kd);
-  arma::vec bstd = V * ((U.t() * (y - arma::mean(y))) % d / (d % d + lj)); double dfj = arma::accu((d % d) / (d % d + lj));
+  arma::vec bstd = la::mv(V, arma::vec(la::tmv(U, arma::vec(y - arma::mean(y))) % d / (d % d + lj))); double dfj = arma::accu((d % d) / (d % d + lj));
   arma::vec b = bstd / sa.sd.t(); double b0 = arma::mean(y) - arma::dot(sa.mu.t(), b);
-  arma::vec res = y - b0 - X.cols(sa.keep) * b; double sig = std::sqrt(arma::accu(arma::square(res)) / std::max(double(n) - 1.0 - dfj, 1.0));
+  arma::vec res = y - b0 - la::mv(arma::mat(X.cols(sa.keep)), b); double sig = std::sqrt(arma::accu(arma::square(res)) / std::max(double(n) - 1.0 - dfj, 1.0));
   arma::vec beta(p, arma::fill::zeros); beta.elem(sa.keep) = b;
   return Rcpp::List::create(Rcpp::Named("ok") = true, Rcpp::Named("beta0") = b0, Rcpp::Named("beta") = beta, Rcpp::Named("sigma") = sig,
                             Rcpp::Named("lambda") = lj, Rcpp::Named("df") = dfj, Rcpp::Named("j") = int(j) + 1, Rcpp::Named("cv_mse") = cvm[j]);

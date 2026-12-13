@@ -31,7 +31,7 @@ Rcpp::List glm_fit_cpp(const arma::mat& X, const arma::vec& y, int fam, bool is_
 // [[Rcpp::export(.glm_predict_cpp)]]
 arma::vec glm_predict_cpp(const arma::mat& X, Rcpp::NumericVector coef, int fam) {
   arma::vec b(coef.size()); for (int j = 0; j < coef.size(); ++j) b[j] = Rcpp::NumericVector::is_na(coef[j]) ? 0.0 : coef[j];
-  arma::vec eta = X * b; for (arma::uword i = 0; i < eta.n_elem; ++i) eta[i] = linkinv(eta[i], fam);
+  arma::vec eta = la::matvec_r(X, b); for (arma::uword i = 0; i < eta.n_elem; ++i) eta[i] = linkinv(eta[i], fam);
   return eta;
 }
 
@@ -51,7 +51,7 @@ Rcpp::List glm_cv_cpp(const arma::mat& X, const arma::vec& y, const arma::ivec& 
     if (f.rank < int(X.n_cols)) ++rank_def;
     if (!f.converged) ++not_conv;
     n_warn += f.n_warn;
-    arma::vec eta = X.rows(te) * f.coef; bool fin = true;
+    arma::vec eta = la::matvec_r(arma::mat(X.rows(te)), f.coef); bool fin = true;
     for (arma::uword r = 0; r < te.n_elem; ++r) { double m = linkinv(eta[r], fam); if (!std::isfinite(m)) fin = false; pred[te[r]] = m; }
     if (!fin) { for (arma::uword r = 0; r < te.n_elem; ++r) pred[te[r]] = NA_REAL; ++no_pred; }
   }

@@ -23,9 +23,8 @@ and predict.rpart() (same copyright and license).
 src/rrng.h reproduces R's Mersenne-Twister generator, set.seed(), unif_rand(), norm_rand() (Inversion),
 R_unif_index() (Rejection) and sample(), and src/rrng_dist.h R's exp_rand(), rgamma(), rpois() and rnbinom_mu()
 (src/main/RNG.c, src/main/random.c, src/nmath/snorm.c, sexp.c, rgamma.c, rpois.c, rnbinom.c of R 4.3), so that
-cvvar draws exactly what R would draw from the same seed without using the session's generator. src/xgen.cpp and
-src/wmcal.cpp follow R's matprod(), crossprod(), cov(), colMeans(), mean(), solve(), chol() and eigen()
-(src/main/array.c, src/main/summary.c, src/library/stats/src/cov.c, src/modules/lapack/Lapack.c):
+cvvar draws exactly what R would draw from the same seed without using the session's generator. src/xgen.cpp
+follows R's cov(), colMeans() and mean() (src/main/summary.c, src/library/stats/src/cov.c):
 
   Copyright (C) The R Core Team and the R Foundation for Statistical Computing. Licensed under the GNU General
   Public License, version 2 or later. Source: https://www.r-project.org

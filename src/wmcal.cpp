@@ -1,12 +1,12 @@
 // The working model's calibration datasets in C++: one calibration dataset's draws (covariates, smoothing step,
 // uniforms, folds) from its task seeds with the copy of R's generator, then its CV score at every slope factor.
 // The R code it replaces (.wm_cal_r(), .wm_count_r() in R/working_model.R) made the same draws in the same order on
-// R's generator, and the smoothing step's product through R's BLAS, as here.
+// R's generator; the products are Eigen's (linalg.h).
 
-#include <RcppArmadillo.h>
+#include "linalg.h"
 #include "rrng.h"
 #include "seeds.h"
-// [[Rcpp::depends(RcppArmadillo)]]
+// [[Rcpp::depends(RcppArmadillo, RcppEigen)]]
 
 Rcpp::NumericMatrix draw_covariates_mt(const Rcpp::List& xg, int m, rrng::MT& g);
 Rcpp::NumericVector ridge_cal_brier(const arma::mat& X, const arma::vec& U, const arma::vec& xb, const arma::vec& a,
@@ -14,13 +14,14 @@ Rcpp::NumericVector ridge_cal_brier(const arma::mat& X, const arma::vec& U, cons
 Rcpp::NumericVector ridge_cal_pois(const arma::mat& X, const arma::vec& U, const arma::vec& xb, const arma::vec& a, const arma::vec& s,
                                    const arma::vec& phi, const arma::ivec& foldid, double lambda, bool observed);
 
-std::vector<double> matprod_blas(const double* x, int nrx, int ncx, const double* y, int nry, int ncy);
-
 namespace {
 
-// x %*% y as R's matprod, through R's BLAS (blas_prod.cpp)
+// x %*% y for column-major x (nrx x ncx) and y (nry x ncy), nry = ncx
 inline std::vector<double> matprod(const double* x, int nrx, int ncx, const double* y, int nry, int ncy) {
-  return matprod_blas(x, nrx, ncx, y, nry, ncy);
+  std::vector<double> z((std::size_t) nrx * ncy, 0.0);
+  if (nrx == 0 || ncx == 0 || nry == 0 || ncy == 0) return z;
+  la::MapM(z.data(), nrx, ncy).noalias() = la::CMapM(x, nrx, ncx) * la::CMapM(y, nry, ncy);
+  return z;
 }
 
 // One calibration dataset's covariates: the draw on the dataset stream, then the smoothing step (.smooth_x()) with

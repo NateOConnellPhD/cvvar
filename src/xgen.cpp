@@ -1,18 +1,11 @@
 // The working model's covariate distribution, fitted in C++ (R/xgen.R's .xgen_fit()):
 // normal scores of the continuous columns, their regression on the binary columns, and a
-// probabilistic PCA covariance of a rank chosen by cross-validated Gaussian likelihood. Every matrix operation is the
-// one R's code makes, with R's own BLAS and LAPACK called as R calls them (matprod, crossprod, symcrossprod, cov,
-// eigen's La_rs, determinant, solve, chol), and sums as R's sum(), rowSums() and mean(); the fold draw is R's
-// sample() from the task seed (rrng.h).
+// probabilistic PCA covariance of a rank chosen by cross-validated Gaussian likelihood. The computation is R's code's;
+// the matrix operations are Eigen's, so the results agree with the R code to rounding. The fold draw is R's sample()
+// from the task seed (rrng.h).
 
-#define USE_FC_LEN_T
-#include <Rcpp.h>
-#include <Rconfig.h>
-#include <R_ext/BLAS.h>
-#include <R_ext/Lapack.h>
-#ifndef FCONE
-#define FCONE
-#endif
+#include <RcppEigen.h>
+// [[Rcpp::depends(RcppEigen)]]
 #include <vector>
 #include <algorithm>
 #include <cmath>
@@ -24,51 +17,44 @@ typedef std::vector<double> Vec;
 struct Mat { int r = 0, c = 0; Vec v; Mat() {} Mat(int r_, int c_, double x = 0.0) : r(r_), c(c_), v((std::size_t) r_ * c_, x) {}
   double& operator()(int i, int j) { return v[i + (std::size_t) r * j]; } double operator()(int i, int j) const { return v[i + (std::size_t) r * j]; } };
 
-// x %*% y (array.c matprod, no NaN)
+typedef Eigen::Map<const Eigen::MatrixXd> CMap; typedef Eigen::Map<Eigen::MatrixXd> WMap;
+inline CMap em(const Mat& x) { return CMap(x.v.data(), x.r, x.c); }
+inline WMap ew(Mat& x) { return WMap(x.v.data(), x.r, x.c); }
+
+// x %*% y
 Mat matprod(const Mat& x, const Mat& y) {
-  Mat z(x.r, y.c); int nrx = x.r, ncx = x.c, nry = y.r, ncy = y.c, ione = 1; double one = 1.0, zero = 0.0;
-  if (nrx == 0 || ncx == 0 || nry == 0 || ncy == 0) return z;
-  if (ncy == 1) F77_CALL(dgemv)("N", &nrx, &ncx, &one, x.v.data(), &nrx, y.v.data(), &ione, &zero, z.v.data(), &ione FCONE);
-  else if (nrx == 1) F77_CALL(dgemv)("T", &nry, &ncy, &one, y.v.data(), &nry, x.v.data(), &ione, &zero, z.v.data(), &ione FCONE);
-  else F77_CALL(dgemm)("N", "N", &nrx, &ncy, &ncx, &one, x.v.data(), &nrx, y.v.data(), &nry, &zero, z.v.data(), &nrx FCONE FCONE);
-  return z;
+  Mat z(x.r, y.c); if (x.r == 0 || x.c == 0 || y.r == 0 || y.c == 0) return z;
+  ew(z).noalias() = em(x) * em(y); return z;
 }
-// crossprod(x) (symcrossprod)
+// crossprod(x)
 Mat symcrossprod(const Mat& x) {
-  int nr = x.r, nc = x.c; Mat z(nc, nc); double one = 1.0, zero = 0.0;
-  if (nr == 0 || nc == 0) return z;
-  F77_CALL(dsyrk)("U", "T", &nc, &nr, &one, x.v.data(), &nr, &zero, z.v.data(), &nc FCONE FCONE);
-  for (int i = 1; i < nc; i++) for (int j = 0; j < i; j++) z(i, j) = z(j, i);
-  return z;
+  Mat z(x.c, x.c); if (x.r == 0 || x.c == 0) return z;
+  WMap w = ew(z); w.selfadjointView<Eigen::Lower>().rankUpdate(em(x).transpose());
+  w.triangularView<Eigen::StrictlyUpper>() = w.transpose(); return z;
 }
 // crossprod(x, y)
 Mat crossprod(const Mat& x, const Mat& y) {
-  Mat z(x.c, y.c); int nrx = x.r, ncx = x.c, nry = y.r, ncy = y.c, ione = 1; double one = 1.0, zero = 0.0;
-  if (nrx == 0 || ncx == 0 || nry == 0 || ncy == 0) return z;
-  if (ncy == 1) F77_CALL(dgemv)("T", &nrx, &ncx, &one, x.v.data(), &nrx, y.v.data(), &ione, &zero, z.v.data(), &ione FCONE);
-  else if (ncx == 1) F77_CALL(dgemv)("T", &nry, &ncy, &one, y.v.data(), &nry, x.v.data(), &ione, &zero, z.v.data(), &ione FCONE);
-  else F77_CALL(dgemm)("T", "N", &ncx, &ncy, &nrx, &one, x.v.data(), &nrx, y.v.data(), &nry, &zero, z.v.data(), &ncx FCONE FCONE);
-  return z;
+  Mat z(x.c, y.c); if (x.r == 0 || x.c == 0 || y.r == 0 || y.c == 0) return z;
+  ew(z).noalias() = em(x).transpose() * em(y); return z;
 }
 Mat transpose(const Mat& x) { Mat t(x.c, x.r); for (int i = 0; i < x.r; ++i) for (int j = 0; j < x.c; ++j) t(j, i) = x(i, j); return t; }
-// solve(a, b) (La_solve: dgesv on copies)
+// solve(a, b): LU with partial pivoting
 Mat solve(const Mat& a, const Mat& b) {
-  int n = a.r, p = b.c, info = 0; Vec av = a.v; Mat B = b; std::vector<int> ipiv(n);
-  F77_CALL(dgesv)(&n, &p, av.data(), &n, ipiv.data(), B.v.data(), &n, &info);
-  if (info != 0) Rcpp::stop("solve: singular matrix");
-  return B;
+  Eigen::FullPivLU<Eigen::MatrixXd> lu(em(a)); if (!lu.isInvertible()) Rcpp::stop("solve: singular matrix");
+  Mat B(b.r, b.c); ew(B) = lu.solve(em(b)); return B;
 }
-Mat identity(int n) { Mat I(n, n); for (int i = 0; i < n; ++i) I(i, i) = 1.0; return I; }
-// eigen(x, symmetric = TRUE): values decreasing, vectors in that order (La_rs, then rev)
+// eigen(x, symmetric = TRUE): values decreasing, vectors in that order
 void eigen_sym(const Mat& x, Vec& values, Mat& vectors) {
-  int n = x.r, il = 0, iu = 0, m = 0, info = 0, lwork = -1, liwork = -1, itmp = 0; double vl = 0, vu = 0, abstol = 0, tmp = 0;
-  Vec rx = x.v, rv(n); Mat rz(n, n); std::vector<int> isuppz(2 * (std::size_t) n);
-  F77_CALL(dsyevr)("V", "A", "L", &n, rx.data(), &n, &vl, &vu, &il, &iu, &abstol, &m, rv.data(), rz.v.data(), &n, isuppz.data(), &tmp, &lwork, &itmp, &liwork, &info FCONE FCONE FCONE);
-  lwork = (int) tmp; liwork = itmp; Vec work(lwork); std::vector<int> iwork(liwork);
-  F77_CALL(dsyevr)("V", "A", "L", &n, rx.data(), &n, &vl, &vu, &il, &iu, &abstol, &m, rv.data(), rz.v.data(), &n, isuppz.data(), work.data(), &lwork, iwork.data(), &liwork, &info FCONE FCONE FCONE);
-  if (info != 0) Rcpp::stop("eigen: dsyevr failed");
+  const int n = x.r; Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(em(x));
+  if (es.info() != Eigen::Success) Rcpp::stop("eigen: the eigendecomposition failed");
+  const Eigen::VectorXd& ev = es.eigenvalues(); const Eigen::MatrixXd& V = es.eigenvectors();      // increasing
   values.resize(n); vectors = Mat(n, n);
-  for (int k = 0; k < n; ++k) { values[k] = rv[n - 1 - k]; for (int i = 0; i < n; ++i) vectors(i, k) = rz(i, n - 1 - k); }
+  for (int k = 0; k < n; ++k) { values[k] = ev[n - 1 - k]; for (int i = 0; i < n; ++i) vectors(i, k) = V(i, n - 1 - k); }
+}
+// chol(x): the upper triangular U with x = U'U; false when x is not positive definite
+bool chol_upper(const Mat& x, Mat& U) {
+  Eigen::LLT<Eigen::MatrixXd> llt(em(x)); if (llt.info() != Eigen::Success) return false;
+  U = Mat(x.r, x.c); ew(U) = llt.matrixU(); return true;
 }
 // R's mean() of doubles: long double sum, then the correction pass
 double rmean(const Vec& x) {
@@ -100,36 +86,43 @@ Mat make_pd(const Mat& S, double floor_eigen = 1e-5) {
   return matprod(V, tV);
 }
 // .ppca_covariance(), in two parts: the floored covariance of the residuals and its eigendecomposition, which do not
-// depend on the rank (computed once per training fold for all ranks), and the rank's covariance from them
+// depend on the rank (computed once per training fold for all ranks), and the rank's covariance from them. The floored
+// covariance S = V diag(vals) V' has the eigendecomposition (vals, V) itself, so one decomposition gives both. The
+// rank's covariance has eigenvalues at least psi >= floor_eigen (rank < q) or is S (rank >= q), so the R code's
+// final .make_pd() leaves it as it is.
 struct PpcaBase { Mat S; Vec vals; Mat U; };
 PpcaBase ppca_base(const Mat& R, double floor_eigen = 1e-5) {
-  PpcaBase b; b.S = make_pd(cov(R), floor_eigen); eigen_sym(b.S, b.vals, b.U); for (double& v : b.vals) v = std::max(v, floor_eigen);
+  PpcaBase b; const Mat C = cov(R); const int q = C.r;
+  Mat C2(q, q); for (int i = 0; i < q; ++i) for (int j = 0; j < q; ++j) C2(i, j) = (C(i, j) + C(j, i)) / 2;
+  eigen_sym(C2, b.vals, b.U); for (double& v : b.vals) v = std::max(v, floor_eigen);
+  Mat tV = transpose(b.U); for (int i = 0; i < q; ++i) for (int j = 0; j < q; ++j) tV(i, j) = b.vals[i] * tV(i, j);
+  b.S = matprod(b.U, tV);
   return b;
 }
+Mat symmetrized(const Mat& A) { const int q = A.r; Mat S(q, q); for (int i = 0; i < q; ++i) for (int j = 0; j < q; ++j) S(i, j) = (A(i, j) + A(j, i)) / 2; return S; }
 Mat ppca_from(const PpcaBase& b, int rank, double floor_eigen = 1e-5) {
   const Mat& S = b.S; const Vec& vals = b.vals; const Mat& U = b.U; const int q = S.r;
-  if (rank >= q) return make_pd(S, floor_eigen);
+  if (rank >= q) return symmetrized(S);
   if (rank <= 0) { Mat D(q, q); double m = std::max(rmean(vals), floor_eigen); for (int i = 0; i < q; ++i) D(i, i) = m; return D; }
   Vec tail(vals.begin() + rank, vals.end()); double psi = std::max(rmean(tail), floor_eigen);
   Mat Ur(q, rank); for (int j = 0; j < rank; ++j) for (int i = 0; i < q; ++i) Ur(i, j) = U(i, j);
   Mat Dg(rank, rank); for (int j = 0; j < rank; ++j) Dg(j, j) = std::sqrt(std::max(vals[j] - psi, 0.0));
   Mat load = matprod(Ur, Dg); Mat LL = matprod(load, transpose(load));
   for (int i = 0; i < q; ++i) LL(i, i) = LL(i, i) + psi;
-  return make_pd(LL, floor_eigen);
+  return symmetrized(LL);
 }
 Mat ppca_covariance(const Mat& R, int rank, double floor_eigen = 1e-5) {
   if (R.c == 1) { Mat out(1, 1); out(0, 0) = std::max(cov(R)(0, 0), floor_eigen); return out; }
   return ppca_from(ppca_base(R, floor_eigen), rank, floor_eigen);
 }
-// .gaussian_nll()
-double gaussian_nll(const Mat& R, const Mat& Sigma0) {
-  Mat Sigma = make_pd(Sigma0); const int q = Sigma.r;
-  int n = q, info = 0; Vec a = Sigma.v; std::vector<int> jpvt(n); F77_CALL(dgetrf)(&n, &n, a.data(), &n, jpvt.data(), &info);
-  double ld; if (info > 0) ld = R_NegInf; else { ld = 0.0; for (int i = 0; i < n; ++i) { double d = a[i * (std::size_t) (n + 1)]; ld += std::log(d < 0 ? -d : d); } }
-  Mat Sinv = solve(Sigma, identity(q)); Mat RS = matprod(R, Sinv);
-  Vec terms(R.r);
-  { std::vector<long double> rs(R.r, 0.0L); for (int j = 0; j < R.c; ++j) for (int i = 0; i < R.r; ++i) rs[i] += RS(i, j) * R(i, j);
-    for (int i = 0; i < R.r; ++i) terms[i] = ld + (double) rs[i]; }
+// .gaussian_nll(): log det(Sigma) + r' Sigma^-1 r averaged over the rows r of R, halved. The covariances passed here
+// have eigenvalues at least the floor, so the R code's .make_pd() leaves them as they are; the log-determinant and the
+// quadratic forms come from the Cholesky factor L (Sigma = L L', r' Sigma^-1 r = |L^-1 r|^2).
+double gaussian_nll(const Mat& R, const Mat& Sigma) {
+  Eigen::LLT<Eigen::MatrixXd> llt(em(Sigma)); if (llt.info() != Eigen::Success) Rcpp::stop("gaussian_nll: the covariance is not positive definite");
+  const Eigen::MatrixXd& L = llt.matrixLLT(); double ld = 0.0; for (int i = 0; i < Sigma.r; ++i) ld += 2.0 * std::log(L(i, i));
+  Eigen::MatrixXd Y = em(R).transpose(); llt.matrixL().solveInPlace(Y);           // q x n: column i is L^-1 r_i
+  Vec terms(R.r); for (int i = 0; i < R.r; ++i) terms[i] = ld + Y.col(i).squaredNorm();
   return 0.5 * rmean(terms);
 }
 Mat rows_of(const Mat& x, const std::vector<int>& idx) { Mat y(idx.size(), x.c); for (int j = 0; j < x.c; ++j) for (std::size_t r = 0; r < idx.size(); ++r) y(r, j) = x(idx[r], j); return y; }
@@ -192,9 +185,7 @@ Rcpp::List xgen_fit_cpp(const Rcpp::NumericMatrix& Xin, int seed, int max_rank =
   std::vector<int> all(n); for (int i = 0; i < n; ++i) all[i] = i;
   Mat B = fit_latent_mean(D, Z, all, ridge); Mat R = residual(D, Z, all, B);
   Mat Sigma = ppca_covariance(R, rank_sel);
-  Mat C = Sigma; for (int j = 0; j < q; ++j) for (int i = j + 1; i < q; ++i) C(i, j) = 0.0;     // chol(): dpotrf on the upper triangle
-  int nq = q, info = 0; F77_CALL(dpotrf)("U", &nq, C.v.data(), &nq, &info FCONE);
-  if (info != 0) Rcpp::stop("chol: the covariance is not positive definite");
+  Mat C; if (!chol_upper(Sigma, C)) Rcpp::stop("chol: the covariance is not positive definite");
   Rcpp::CharacterVector cn = Rcpp::colnames(Xin), cont_names(q); for (int k = 0; k < q; ++k) cont_names[k] = cn[cont_idx[k]];
   Rcpp::IntegerVector bi(bin_idx.size()), ci(q); for (std::size_t b = 0; b < bin_idx.size(); ++b) bi[b] = bin_idx[b] + 1; for (int k = 0; k < q; ++k) ci[k] = cont_idx[k] + 1;
   // the dimnames R gives D (X[, bin_idx]) and B (solve(crossprod(cbind(1, D)), crossprod(cbind(1, D), Z)))
@@ -210,7 +201,7 @@ Rcpp::List xgen_fit_cpp(const Rcpp::NumericMatrix& Xin, int seed, int max_rank =
 }
 
 // .smooth_fit(X, cont_idx): the smoothing step's bandwidth, column means, t(chol()) of the floored covariance, and
-// whether the floor changed it (eigen(only.values = TRUE), which R computes with dsyevr's JOBZ = "N").
+// whether the floor changed it (an eigenvalue of the covariance below the floor).
 // [[Rcpp::export(.smooth_fit_cpp)]]
 Rcpp::List smooth_fit_cpp(const Rcpp::NumericMatrix& X, const Rcpp::IntegerVector& cont_idx) {
   const int n = X.nrow(), q = cont_idx.size(); Mat Xc(n, q);
@@ -218,18 +209,10 @@ Rcpp::List smooth_fit_cpp(const Rcpp::NumericMatrix& X, const Rcpp::IntegerVecto
   Mat S = cov(Xc), Spd = make_pd(S);
   Mat S2(q, q); for (int j = 0; j < q; ++j) for (int i = 0; i < q; ++i) S2(i, j) = (S(i, j) + S(j, i)) / 2;
   bool changed = false;
-  {
-    int nn = q, il = 0, iu = 0, m = 0, info = 0, lwork = -1, liwork = -1, itmp = 0; double vl = 0, vu = 0, abstol = 0, tmp = 0, dz = 0;
-    Vec rx = S2.v, rv(q); std::vector<int> isuppz(2 * (std::size_t) q);
-    F77_CALL(dsyevr)("N", "A", "L", &nn, rx.data(), &nn, &vl, &vu, &il, &iu, &abstol, &m, rv.data(), &dz, &nn, isuppz.data(), &tmp, &lwork, &itmp, &liwork, &info FCONE FCONE FCONE);
-    lwork = (int) tmp; liwork = itmp; Vec work(lwork); std::vector<int> iwork(liwork);
-    F77_CALL(dsyevr)("N", "A", "L", &nn, rx.data(), &nn, &vl, &vu, &il, &iu, &abstol, &m, rv.data(), &dz, &nn, isuppz.data(), work.data(), &lwork, iwork.data(), &liwork, &info FCONE FCONE FCONE);
-    if (info != 0) Rcpp::stop("eigen: dsyevr failed");
-    for (double v : rv) if (v < 1e-5) changed = true;
-  }
-  Mat C = Spd; for (int j = 0; j < q; ++j) for (int i = j + 1; i < q; ++i) C(i, j) = 0.0;
-  int nq = q, info = 0; F77_CALL(dpotrf)("U", &nq, C.v.data(), &nq, &info FCONE);
-  if (info > 0) Rcpp::stop("the leading minor of order %d is not positive", info);
+  { Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(em(S2), Eigen::EigenvaluesOnly);
+    if (es.info() != Eigen::Success) Rcpp::stop("eigen: the eigendecomposition failed");
+    for (int k = 0; k < q; ++k) if (es.eigenvalues()[k] < 1e-5) changed = true; }
+  Mat C; if (!chol_upper(Spd, C)) Rcpp::stop("chol: the covariance is not positive definite");
   Rcpp::NumericMatrix L(q, q); for (int j = 0; j < q; ++j) for (int i = 0; i < q; ++i) L(i, j) = C(j, i);
   Rcpp::NumericVector xbar(q);                         // colMeans(): one long double pass per column
   for (int k = 0; k < q; ++k) { long double sum = 0; for (int i = 0; i < n; ++i) sum += Xc(i, k); sum /= n; xbar[k] = (double) sum; }

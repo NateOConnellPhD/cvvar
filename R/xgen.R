@@ -54,8 +54,8 @@
   0.5 * mean(ld + rowSums((R %*% Sinv) * R))
 }
 
-## Fit. `seed` is the task seed. Done in C++ (src/xgen.cpp, the same
-## operations through R's BLAS and LAPACK); .xgen_fit_r() is the R code, kept for checking.
+## Fit. `seed` is the task seed. Done in C++ (src/xgen.cpp, the same computation with Eigen's matrix operations, so
+## the two agree to rounding); .xgen_fit_r() is the R code, kept for checking.
 .xgen_fit <- function(X, seed, max_rank = 5L, cv_folds = 5L, ridge = 1e-6) {
   X <- as.matrix(X); storage.mode(X) <- "double"
   .xgen_fit_cpp(X, as.integer(seed), as.integer(max_rank), as.integer(cv_folds), as.numeric(ridge))
