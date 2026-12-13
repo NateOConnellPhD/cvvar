@@ -1,0 +1,12 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+*.Rproj
+src/*.o
+src/*.so
+src/*.dll
+*.tar.gz
+cvvar.Rcheck/
+.DS_Store
+dev/

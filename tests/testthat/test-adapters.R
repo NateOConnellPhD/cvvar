@@ -1,0 +1,142 @@
+test_that("the glm and lm fast paths give the predictions of glm() and lm() refit", {
+  set.seed(4); n <- 90
+  df <- data.frame(x1 = rnorm(n), x2 = rnorm(n), x3 = rbinom(n, 1, 0.3)); df$x4 <- df$x1 + df$x2      # x4 aliased: rank deficient
+  df$y <- factor(rbinom(n, 1, plogis(df$x1)), levels = c(0, 1)); df$yc <- df$x1 + rnorm(n)
+  g <- glm(y ~ x1 + x2 + x3 + x4, family = binomial, data = df); l <- lm(yc ~ x1 + x2 + x3 + x4, data = df)
+  mg <- as_cv_model(g, df); ml <- as_cv_model(l, df)
+  expect_true(isTRUE(mg$fast)); expect_true(isTRUE(ml$fast))
+  tr <- 1:60; te <- 61:90
+  for (case in list(list(m = mg, f = function(d) glm(y ~ x1 + x2 + x3 + x4, family = binomial, data = d), y = as.numeric(df$y == "1"), type = "response"),
+                    list(m = ml, f = function(d) lm(yc ~ x1 + x2 + x3 + x4, data = d), y = df$yc, type = "response"))) {
+    x <- case$m$prepare(df)
+    o <- case$m$fit(x[tr, , drop = FALSE], case$y[tr], 1L)
+    p1 <- case$m$predict(o, x[te, , drop = FALSE])
+    p0 <- suppressWarnings(as.numeric(predict(case$f(df[tr, ]), newdata = df[te, ], type = case$type)))
+    expect_equal(p1, p0, tolerance = 1e-12)
+    expect_true(attr(o, "cvvar_flags")[["rank_deficient"]])
+  }
+  ## factors, interactions and transformations computed row by row take the C++ path; a basis estimated from the
+  ## data (poly) takes R's refit
+  df$f <- factor(sample(c("a", "b"), n, TRUE))
+  expect_true(isTRUE(as_cv_model(glm(y ~ x1 * f + log(abs(x1)), family = binomial, data = df), df)$fast))
+  expect_null(as_cv_model(glm(y ~ poly(x1, 2) + x2, family = binomial, data = df), df)$fast)
+  expect_true(isTRUE(as_cv_model(glm(yc ~ x1, family = gaussian(link = "log"), data = transform(df, yc = exp(yc))), df)$fast))
+})
+
+test_that("C++ lm and glm runs equal R's refits, across families, links and edge cases", {
+  set.seed(11); n <- 200
+  df <- data.frame(x1 = rnorm(n), x2 = rnorm(n), x3 = runif(n, 0.5, 3), g = factor(sample(c("a", "b", "c"), n, TRUE)))
+  df$x4 <- 2 * df$x1
+  eta <- 0.3 + df$x1 - 0.7 * df$x2 + 0.5 * (df$g == "b")
+  df$yb <- factor(rbinom(n, 1, plogis(eta)), levels = 0:1); df$yc <- eta + rnorm(n); df$yp <- rpois(n, exp(0.3 * eta))
+  df$ys <- factor(as.integer(df$x1 > 0), levels = 0:1); df$yg <- rgamma(n, shape = 3, rate = 3 / (1 + df$x3 + 0.2 * df$x1^2))
+  fits <- list(lm(yc ~ x1 * g + I(x2^2) + log(x3), data = df), lm(yc ~ x1 + x4 + x2, data = df),
+               glm(yb ~ x1 + x2 + g, binomial, data = df), glm(yb ~ x1 + x2 + g, binomial(link = "probit"), data = df),
+               glm(yb ~ x1 + x2, binomial(link = "cloglog"), data = df), glm(yp ~ x1 + x2 + g, poisson, data = df),
+               suppressWarnings(glm(ys ~ x1 + x2, binomial, data = df)), glm(yb ~ x1 + x4 + x2, binomial, data = df),
+               glm(yb ~ x1 + x2, binomial(link = "cauchit"), data = df), glm(yb ~ x1 + x2 + g, quasibinomial, data = df),
+               glm(yp ~ x1 + x2, quasipoisson, data = df), glm(yp ~ x1 + x3, poisson(link = "sqrt"), data = df),
+               glm(yg ~ x1 + x2 + g, Gamma(link = "log"), data = df), glm(yg ~ x3, Gamma, data = df), glm(yg ~ x3 + x1, Gamma(link = "identity"), data = df),
+               glm(yg ~ x1 + x2, inverse.gaussian(link = "log"), data = df), glm(yg ~ x3, inverse.gaussian, data = df),
+               glm(yg ~ x1 + x2, gaussian(link = "log"), data = df), glm(yg ~ x3, gaussian(link = "inverse"), data = df))
+  folds <- sample(rep(1:5, length.out = n))
+  for (fit in fits) {
+    mc <- as_cv_model(fit, data = df); expect_true(isTRUE(mc$fast))
+    fo <- formula(fit); oc <- cvvar:::.make_outcome(df[[all.vars(fo)[1]]]); y <- if (oc$type == "binary") oc$y01 else df[[all.vars(fo)[1]]]
+    cl <- cvvar:::.freeze_call(fit$call, environment(fo), drop = "data"); cl$formula <- fo
+    mr <- cvvar:::.lm_model(cl, cvvar:::.formula_parts(fo, df), oc, inherits(fit, "glm"), length(coef(fit))); mr$name <- mc$name <- "m"
+    met <- cvvar:::.as_metrics(if (oc$type == "binary") "brier" else "mse", oc$type)
+    r1 <- cvvar:::.cv_run(list(mc$prepare(df)), y, folds, list(mc), met, 1L, oc$type == "binary")
+    r2 <- cvvar:::.cv_run(list(mr$prepare(df)), y, folds, list(mr), met, 1L, oc$type == "binary")
+    expect_equal(r1$est, r2$est, tolerance = 1e-9)
+    expect_identical(r1$n_rank_deficient, r2$n_rank_deficient); expect_identical(r1$n_not_converged, r2$n_not_converged)
+  }
+  ## R's refit fails where a held-out row has a factor level the training set lacks; so does the C++ path
+  d2 <- data.frame(x1 = rnorm(80), g = factor(c("r", "r", sample(c("a", "b"), 78, TRUE)))); d2$y <- d2$x1 + rnorm(80)
+  m2 <- as_cv_model(lm(y ~ x1 + g, data = d2), d2); f2 <- c(1L, 1L, sample(rep(1:4, length.out = 78)))
+  r <- cvvar:::.cv_run(list(m2$prepare(d2)), d2$y, f2, list(m2), cvvar:::.as_metrics("mse", "continuous"), 1L, FALSE)
+  expect_identical(unname(r$n_no_pred), 1L)
+})
+
+test_that("adapters find the outcome, the predictors and the positive class", {
+  set.seed(5); n <- 60; df <- data.frame(a = rnorm(n), b = rnorm(n), id = seq_len(n))
+  df$y <- factor(ifelse(df$a + rnorm(n) > 0, "yes", "no"))
+  m <- as_cv_model(glm(y ~ a + b, family = binomial, data = df), df)
+  expect_identical(m$outcome, "y"); expect_identical(m$vars, c("a", "b"))
+  fit <- m$fit(m$prepare(df), as.numeric(df$y == "yes"), 1L)
+  expect_equal(m$predict(fit, m$prepare(df)), unname(fitted(glm(y ~ a + b, family = binomial, data = df))), tolerance = 1e-10)
+  expect_error(as_cv_model(ranger::ranger(y ~ a + b, data = df, num.trees = 10), df), "probability = TRUE")
+  r <- as_cv_model(ranger::ranger(y ~ a + b, data = df, probability = TRUE, num.trees = 20, seed = 3), df)
+  o <- r$fit(r$prepare(df), as.numeric(df$y == "yes"), 99L)
+  expect_equal(r$predict(o, r$prepare(df)), unname(predict(ranger::ranger(y ~ a + b, data = df, probability = TRUE, num.trees = 20, seed = 3), df)$predictions[, "yes"]))
+})
+
+test_that("the ranger fast path grows the same forest as the formula call", {
+  set.seed(8); n <- 120; df <- data.frame(a = rnorm(n), b = rnorm(n), c = rexp(n)); df$y <- factor(rbinom(n, 1, plogis(df$a)), levels = c(0, 1)); df$yc <- df$a + rnorm(n)
+  for (case in list(list(f = ranger::ranger(y ~ a + b + c, data = df, probability = TRUE, num.trees = 50, min.node.size = 5), y = as.numeric(df$y == "1"), fo = y ~ a + b + c, prob = TRUE),
+                    list(f = ranger::ranger(yc ~ a + b + c, data = df, num.trees = 50, min.node.size = 5), y = df$yc, fo = yc ~ a + b + c, prob = FALSE))) {
+    m <- as_cv_model(case$f, df); expect_true(isTRUE(m$fast))
+    x <- m$prepare(df); o <- m$fit(x[1:80, ], case$y[1:80], 11L); p1 <- m$predict(o, x[81:120, ])
+    d <- df[1:80, ]; g <- ranger::ranger(case$fo, data = d, probability = case$prob, num.trees = 50, min.node.size = 5, seed = 11L, num.threads = 1L, oob.error = FALSE)
+    p0 <- predict(g, df[81:120, ])$predictions; if (case$prob) p0 <- p0[, "1"]
+    expect_equal(p1, as.numeric(p0), tolerance = 1e-14)
+  }
+})
+
+test_that("model inputs built from the encoded matrix equal those built from the decoded data frame", {
+  set.seed(9); n <- 60
+  df <- data.frame(a = rnorm(n), b = rbinom(n, 1, 0.4), c = sample(c(2L, 5L), n, TRUE), d = rexp(n))
+  df$y <- factor(rbinom(n, 1, plogis(df$a)), levels = 0:1); X <- df[, c("a", "b", "c", "d")]
+  codec <- cvvar:::.make_codec(X); M <- cvvar:::.encode(codec, X); M[, "a"] <- M[, "a"] + 0.1   # a synthetic-like matrix
+  Xd <- cvvar:::.decode(codec, M)
+  ms <- list(as_cv_model(glm(y ~ a + b + c + d, binomial, data = df), df),
+             cv_model(fit = function(x, y, seed) NULL, predict = function(o, x) 0),
+             as_cv_model(ranger::ranger(y ~ a + b + c + d, data = df, probability = TRUE, num.trees = 5, seed = 1), df))
+  for (m in ms) { expect_true(is.function(m$prepare_num)); expect_equal(m$prepare_num(M, codec), m$prepare(Xd), ignore_attr = TRUE) }
+})
+
+test_that("ranger refits give the same runs at any number of threads", {
+  skip_if_not_installed("ranger")
+  set.seed(8); n <- 100; df <- data.frame(a = rnorm(n), b = rnorm(n), c = rnorm(n)); df$y <- factor(rbinom(n, 1, plogis(df$a)), levels = 0:1); df$z <- df$a + rnorm(n)
+  for (case in list(list(f = y ~ a + b + c, prob = TRUE), list(f = z ~ a + b + c, prob = FALSE))) {
+    go <- function(nt) { fit <- ranger::ranger(case$f, data = df, probability = case$prob, num.trees = 50, num.threads = nt)
+      haven_runs(list(rf = as_cv_model(fit, df)), df[, c("a", "b", "c")], df[[all.vars(case$f)[1]]], design = cv_design(5L), metric = if (case$prob) "brier" else "mse",
+                 R = 2L, B = 4L, RQ = 4L, seed = 5L) }
+    a <- go(1L); b <- go(2L)
+    expect_identical(b$full$est, a$full$est); expect_identical(b$sweeps[[1]]$est, a$sweeps[[1]]$est); expect_identical(b$synthetic$full_est, a$synthetic$full_est)
+  }
+})
+
+test_that("glm.nb refits in C++ equal MASS's glm.nb", {
+  skip_if_not_installed("MASS")
+  for (link in c("log", "sqrt")) for (n in c(80, 300)) {
+    set.seed(n); d <- data.frame(x1 = rnorm(n), x2 = rnorm(n)); mu <- if (link == "log") exp(0.7 + 0.5 * d$x1) else (1.5 + 0.3 * d$x1)^2
+    d$y <- rnbinom(n, size = 1.5, mu = mu)
+    fit <- eval(bquote(MASS::glm.nb(y ~ x1 + x2, data = d, link = .(as.name(link)))))
+    m <- as_cv_model(fit, d); expect_true(isTRUE(m$fast)); expect_identical(m$outcome_type, "count")
+    f <- cvvar:::.glm_fit_cpp(model.matrix(fit), d$y, m$cpp$fam, FALSE, 1e-8, 25L)
+    expect_equal(as.numeric(f$coef), unname(coef(fit)), tolerance = 1e-9)
+    fo <- formula(fit); cl <- cvvar:::.freeze_call(fit$call, environment(fo), drop = "data"); cl$init.theta <- NULL; cl$formula <- fo
+    mr <- cvvar:::.lm_model(cl, cvvar:::.formula_parts(fo, d), cvvar:::.make_outcome(d$y), TRUE, 3L); mr$name <- m$name <- "m"
+    folds <- sample(rep(1:5, length.out = n)); met <- cvvar:::.as_metrics(c("mse", "poisson_deviance"), "continuous")
+    r1 <- cvvar:::.cv_run(list(m$prepare(d)), d$y, folds, list(m), met, 1L, FALSE); r2 <- cvvar:::.cv_run(list(mr$prepare(d)), d$y, folds, list(mr), met, 1L, FALSE)
+    expect_equal(r1$est, r2$est, tolerance = 1e-9); expect_identical(unname(r1$n_warn), unname(r2$n_warn))
+  }
+})
+
+test_that("rpart refits in C++ are rpart's, bit for bit", {
+  skip_if_not_installed("rpart")
+  for (meth in c("class", "anova")) for (n in c(40, 200)) {
+    set.seed(n + nchar(meth)); df <- data.frame(matrix(rnorm(n * 5), n, 5)); df$X2 <- round(df$X2)
+    df$y <- if (meth == "class") factor(rbinom(n, 1, plogis(df$X1 - df$X2)), levels = 0:1) else df$X1 + rnorm(n)
+    ctl <- rpart::rpart.control(minsplit = 8, cp = 0.002)
+    fit <- rpart::rpart(y ~ ., data = df, method = meth, control = ctl); m <- as_cv_model(fit, df); expect_true(isTRUE(m$fast))
+    tr <- 1:round(0.75 * n); te <- setdiff(seq_len(n), tr); f2 <- rpart::rpart(y ~ ., data = df[tr, ], method = meth, control = ctl)
+    pr <- if (meth == "class") as.numeric(predict(f2, df[te, ], type = "prob")[, "1"]) else as.numeric(predict(f2, df[te, ]))
+    X <- m$prepare(df); yy <- if (meth == "class") as.numeric(df$y == "1") else df$y
+    expect_identical(cvvar:::.rpart_fit_predict_cpp(X[tr, ], yy[tr], m$rpart, X[te, ]), pr)
+    op <- options(cvvar.cpp_rpart = FALSE); mr <- as_cv_model(fit, df); options(op); expect_null(mr$fast)
+    go <- function(mm) haven_runs(list(cart = mm), df[, 1:5], df$y, design = cv_design(5L), metric = if (meth == "class") "brier" else "mse", R = 2L, B = 5L, RQ = 5L, seed = 4L)
+    a <- go(mr); b <- go(m); expect_identical(b$full$est, a$full$est); expect_identical(b$sweeps[[1]]$est, a$sweeps[[1]]$est); expect_identical(b$synthetic$full_est, a$synthetic$full_est)
+  }
+})

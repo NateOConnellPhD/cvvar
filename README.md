@@ -1,0 +1,65 @@
+# cvvar
+
+Variance and intervals for cross-validation estimates, by HAVEN (half-sample anchored variance, extrapolated to *n*).
+
+A cross-validation estimate of predictive performance, an AUC from 10-fold CV, say, is a statistic of the data, and it has a variance. `cvvar` estimates that variance for any model and metric and gives an interval for the expected performance of the model fit to a training set of the size CV uses.
+
+```r
+# install.packages("remotes")
+remotes::install_github("NateOConnellPhD/cvvar")
+```
+
+The package compiles C++ code. On macOS that needs Xcode's command line tools (`xcode-select --install`) and the GNU Fortran compiler from <https://mac.r-project.org/tools/>.
+
+## Use
+
+Fit your model as you normally would, then give the fit and its data to `haven()`:
+
+```r
+library(cvvar)
+library(future)
+plan(multisession)                     # runs spread over the cores of this computer
+
+fit <- ranger::ranger(y ~ ., data = df, probability = TRUE)
+haven(fit, data = df, K = 10, R = 10, metric = "auc")
+```
+
+`haven()` refits the model on every training set it needs: the `R` runs of K-fold CV on the data, which give the reported estimate, the half-sample splits and the synthetic datasets of its working model. Every argument of your fitting call is kept, and the model's own random numbers are held fixed, so runs differ only by their data and their partitions.
+
+Fitted objects of class `lm`, `glm`, `rpart`, `ranger` and `cv.glmnet` are refit from their calls. Any other model is given by how to fit it and how to predict from it:
+
+```r
+knn7 <- cv_model(
+  fit     = function(x, y, seed) list(x = x, y = y),
+  predict = function(obj, newx) {
+    nn <- FNN::get.knnx(obj$x, newx, k = 7)$nn.index
+    rowMeans(matrix(obj$y[nn], ncol = 7))
+  },
+  name = "knn7")
+haven(knn7, data = df, outcome = "y", K = 5, R = 20)
+```
+
+Several models given as a list share the partitions, the splits, the synthetic data and one working model:
+
+```r
+haven(list(logistic = glm(y ~ ., family = binomial, data = df), forest = fit), data = df, K = 10, R = 10)
+```
+
+## What is reported
+
+For each model and metric: the reported estimate (the mean of the `R` runs), its variance, the interval, the degrees of freedom of its critical value, whether the line was treated as one regime or two (models with null fits, such as a lasso that sometimes selects nothing), and the ratio of coefficients to training observations for an unpenalized regression. The variance is that of the estimate as reported: the variance the random partition adds is removed to the extent that the `R` repetitions removed it.
+
+## Pieces
+
+- `haven_runs()` makes every model fit and keeps the raw output of every run; `haven_score()` computes every statistic from that output and fits nothing; `haven()` is both.
+- `cv_design()`, `cv_design_loo()`: K-fold (optionally stratified by class) and leave-one-out, with leave-pair-out for the AUC.
+- `cv_metric()`: 27 built-in metrics, all computed in C++. Binary: Brier, log-loss, AUC, PR-AUC, Gini, ranking loss, misclassification, accuracy, sensitivity, specificity, balanced accuracy, precision, F1, MCC, absolute error, spherical score. Continuous: MSE, RMSE, MAE, R², Huber, pinball, log-cosh, MSLE, MAPE, Poisson and Gamma deviance. Or a loss of your own.
+- `wm_haven()`, `wm_ridge()`: working models.
+
+## Citation
+
+If you use cvvar, please cite the HAVEN paper, and the theory paper for the variance identity it builds on. `citation("cvvar")` gives both.
+
+O'Connell, N. S. and Speiser, J. L. (2026). Efficient estimation of cross-validation variance. Manuscript in preparation.
+
+O'Connell, N. S. and Speiser, J. L. (2026). A theory of cross-validation variance. arXiv:2611.14463. <https://arxiv.org/abs/2611.14463>

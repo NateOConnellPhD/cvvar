@@ -1,0 +1,19 @@
+bibentry(
+  bibtype = "Unpublished",
+  header = "To cite cvvar in publications, please use:",
+  title = "Efficient Estimation of Cross-Validation Variance",
+  author = c(person("Nathaniel S.", "O'Connell"), person("Jaime L.", "Speiser")),
+  year = "2026",
+  note = "Manuscript in preparation",
+  textVersion = "O'Connell, N. S. and Speiser, J. L. (2026). Efficient estimation of cross-validation variance. Manuscript in preparation."
+)
+
+bibentry(
+  bibtype = "Misc",
+  title = "A Theory of Cross-Validation Variance",
+  author = c(person("Nathaniel S.", "O'Connell"), person("Jaime L.", "Speiser")),
+  year = "2026",
+  note = "arXiv:2611.14463",
+  url = "https://arxiv.org/abs/2611.14463",
+  textVersion = "O'Connell, N. S. and Speiser, J. L. (2026). A theory of cross-validation variance. arXiv:2611.14463. https://arxiv.org/abs/2611.14463"
+)

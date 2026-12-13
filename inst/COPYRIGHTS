@@ -1,0 +1,33 @@
+cvvar includes, in src/glmnetpp/include, the C++ solver of the R package glmnet 4.1-8 (glmnetpp), unchanged:
+
+  Copyright (C) Jerome Friedman, Trevor Hastie, Rob Tibshirani, Balasubramanian Narasimhan, Kenneth Tay,
+  Noah Simon and James Yang. Licensed under the GNU General Public License, version 2.
+  Source: https://CRAN.R-project.org/package=glmnet
+
+src/glmnet_cv.cpp follows the R code of glmnet's glmnet(), elnet(), lognet(), fishnet(), getcoef(), fix.lam(),
+lambda.interp(), predict.glmnet(), cv.glmnet(), cv.glmnet.raw(), buildPredmat(), cv.elnet(), cv.lognet(),
+cv.fishnet(), cvcompute(), cvstats() and getOptcv.glmnet() (same copyright and license).
+
+cvvar also includes, in src (anova.c, anovapred.c, branch.c, bsplit.c, choose_surg.c, fix_cp.c, free_tree.c,
+gini.c, graycode.c, insert_split.c, make_cp_list.c, make_cp_table.c, mysort.c, nodesplit.c, partition.c, poisson.c,
+pred_rpart.c, print_tree.c, rpart.c, rpart_callback.c, rpartexp.c, rpartexp2.c, rpcountup.c, rpmatrix.c, rundown.c,
+rundown2.c, surrogate.c, usersplit.c, xpred.c, xval.c and the headers func_table.h, node.h, rpart.h, rpartproto.h),
+the C code of the R package rpart 4.1.23, unchanged:
+
+  Copyright (C) Terry Therneau, Beth Atkinson and Brian Ripley. Licensed under the GNU General Public License,
+  version 2 or 3. Source: https://CRAN.R-project.org/package=rpart
+
+src/rpart_cpp.cpp follows the R code of rpart's rpart(), rpart.class(), rpart.anova(), rpart.control(), pred.rpart()
+and predict.rpart() (same copyright and license).
+
+src/rrng.h reproduces R's Mersenne-Twister generator, set.seed(), unif_rand(), norm_rand() (Inversion),
+R_unif_index() (Rejection) and sample(), and src/rrng_dist.h R's exp_rand(), rgamma(), rpois() and rnbinom_mu()
+(src/main/RNG.c, src/main/random.c, src/nmath/snorm.c, sexp.c, rgamma.c, rpois.c, rnbinom.c of R 4.3), so that
+cvvar draws exactly what R would draw from the same seed without using the session's generator. src/xgen.cpp and
+src/wmcal.cpp follow R's matprod(), crossprod(), cov(), colMeans(), mean(), solve(), chol() and eigen()
+(src/main/array.c, src/main/summary.c, src/library/stats/src/cov.c, src/modules/lapack/Lapack.c):
+
+  Copyright (C) The R Core Team and the R Foundation for Statistical Computing. Licensed under the GNU General
+  Public License, version 2 or later. Source: https://www.r-project.org
+
+cvvar is therefore distributed under the GNU General Public License, version 2.
