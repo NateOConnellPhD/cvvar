@@ -27,6 +27,7 @@ gnet::Params gnet_params(const Rcpp::List& L) {
   P.exclude = Rcpp::as<std::vector<int>>(L["exclude"]); P.maxit = Rcpp::as<int>(L["maxit"]); P.type_gaussian = Rcpp::as<int>(L["type_gaussian"]);
   P.kopt = Rcpp::as<int>(L["kopt"]); P.type_measure = Rcpp::as<int>(L["type_measure"]); P.nfolds = Rcpp::as<int>(L["nfolds"]);
   P.grouped = Rcpp::as<bool>(L["grouped"]); P.s_kind = Rcpp::as<int>(L["s_kind"]); P.s_value = Rcpp::as<double>(L["s_value"]);
+  if (L.containsElementNamed("stop_after")) P.stop_after = Rcpp::as<int>(L["stop_after"]);
   return P;
 }
 rpt::Params rpart_params(const Rcpp::List& L) {

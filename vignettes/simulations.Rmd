@@ -68,7 +68,7 @@ hv <- haven(fits, ds$df, design = sim_design(cell), R = sim_R0(cell), metric = s
 hv
 ```
 
-The models are logistic or linear regression, the lasso by `cv.glmnet` with three inner folds predicted at `lambda.min`, the seven-nearest-neighbor rule as a `cv_model`, a tree by `rpart` and a probability forest of 150 trees by `ranger`.
+The models are logistic or linear regression, the lasso by `cv.glmnet` with three inner folds predicted at `lambda.min`, the seven-nearest-neighbor rule as a `cv_model`, a tree by `rpart` and a probability forest of 150 trees by `ranger`. cvvar's refits of the lasso stop its paths 20 penalties past the CV minimum (see `?as_cv_model`).
 
 ## The truth
 

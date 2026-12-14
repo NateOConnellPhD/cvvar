@@ -31,3 +31,14 @@ predictor columns it uses in \code{vars}.
 Methods exist for \code{lm}, \code{glm}, \code{rpart}, \code{ranger} and \code{cv.glmnet} objects.
 Any other model can be given to \code{\link[=haven]{haven()}} as a \code{\link[=cv_model]{cv_model()}}.
 }
+\details{
+A \code{cv.glmnet} refit fits its paths (the training rows' and each inner
+fold's) one penalty at a time with glmnet's own code and stops them once 20
+penalties have passed the lowest CV value without a lower one. Every
+penalty it fits is glmnet's to the last bit, so the refit is glmnet's
+unless the CV curve has a lower minimum further down the path: about 1
+refit in 1,400 across the grid of O'Connell and Speiser (2026). Set
+\code{options(cvvar.lasso_stop = W)} to stop W penalties past the minimum, or
+\code{options(cvvar.lasso_stop = -1)} to run the paths to their ends, as glmnet
+does; the option is read when the model is made.
+}

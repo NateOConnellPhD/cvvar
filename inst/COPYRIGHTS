@@ -6,7 +6,9 @@ cvvar includes, in src/glmnetpp/include, the C++ solver of the R package glmnet 
 
 src/glmnet_cv.cpp follows the R code of glmnet's glmnet(), elnet(), lognet(), fishnet(), getcoef(), fix.lam(),
 lambda.interp(), predict.glmnet(), cv.glmnet(), cv.glmnet.raw(), buildPredmat(), cv.elnet(), cv.lognet(),
-cv.fishnet(), cvcompute(), cvstats() and getOptcv.glmnet() (same copyright and license).
+cv.fishnet(), cvcompute(), cvstats() and getOptcv.glmnet() (same copyright and license), and the code of glmnetpp's
+ElnetDriver::fit, FitPathBinomial, FitPathGaussian and ElnetPathCRTPBase::fit, opened up to fit a path one penalty at a
+time (same copyright and license).
 
 cvvar also includes, in src (anova.c, anovapred.c, branch.c, bsplit.c, choose_surg.c, fix_cp.c, free_tree.c,
 gini.c, graycode.c, insert_split.c, make_cp_list.c, make_cp_table.c, mysort.c, nodesplit.c, partition.c, poisson.c,

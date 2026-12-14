@@ -28,6 +28,7 @@ struct Params {
   bool grouped = true;
   int s_kind = 0;                 // predict at 0 lambda.1se, 1 lambda.min, 2 s_value
   double s_value = 0.0;
+  int stop_after = -1;            // cv(): stop the paths this many penalties past the CV minimum (< 0: never)
 };
 
 // One glmnet() fit: intercepts, coefficients (p x lmu, column-major) and lambdas (fix.lam applied without user lambda).
@@ -41,7 +42,7 @@ Path fit(const double* X, int n, int p, const double* y, const Params& P);
 bool predict(const Path& f, double s, int family, const double* Xnew, int m, int ld, double* out);
 
 // One cv.glmnet() fit with the inner folds foldid (1..nfolds): the full path and the penalty predictions use.
-struct CV { bool ok = false; Path full; double s = 0.0, lambda_min = 0.0, lambda_1se = 0.0; int n_warn = 0; };
+struct CV { bool ok = false; Path full; double s = 0.0, lambda_min = 0.0, lambda_1se = 0.0; int n_warn = 0, n_curve = 0; };
 CV cv(const double* X, int n, int p, const double* y, const Params& P, const std::vector<int>& foldid);
 
 // The inner folds cv.glmnet() draws after set.seed(seed): sample(rep(seq(nfolds), length = N)).

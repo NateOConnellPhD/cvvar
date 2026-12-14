@@ -23,6 +23,15 @@
 #'   `"lambda.min"` is passed as `as_cv_model(fit, data, s = "lambda.min")`.
 #' @return A [cv_model()] with the outcome's column name in `outcome` and the
 #'   predictor columns it uses in `vars`.
+#' @details A `cv.glmnet` refit fits its paths (the training rows' and each inner
+#'   fold's) one penalty at a time with glmnet's own code and stops them once 20
+#'   penalties have passed the lowest CV value without a lower one. Every
+#'   penalty it fits is glmnet's to the last bit, so the refit is glmnet's
+#'   unless the CV curve has a lower minimum further down the path: about 1
+#'   refit in 1,400 across the grid of O'Connell and Speiser (2026). Set
+#'   `options(cvvar.lasso_stop = W)` to stop W penalties past the minimum, or
+#'   `options(cvvar.lasso_stop = -1)` to run the paths to their ends, as glmnet
+#'   does; the option is read when the model is made.
 #' @export
 as_cv_model <- function(object, data, name = NULL, env = parent.frame(), ...) UseMethod("as_cv_model")
 
@@ -373,11 +382,20 @@ as_cv_model.cv.glmnet <- function(object, data, name = NULL, env = parent.frame(
             dfmax = num1(a$dfmax, -1), pmax = num1(a$pmax, -1), pf = if (is.null(pf)) numeric(0) else as.numeric(pf),
             exclude = if (is.null(ex)) integer(0) else as.integer(ex), maxit = num1(a$maxit, 100000), type_gaussian = tg, kopt = tl,
             type_measure = match(tm, c("default", "mse", "deviance", "class", "auc", "mae", "C")) - 1L, nfolds = num1(a$nfolds, 10),
-            grouped = lgl1(a$grouped, TRUE), s_kind = sk, s_value = if (identical(sk, 2L)) as.numeric(s) else 0)
+            grouped = lgl1(a$grouped, TRUE), s_kind = sk, s_value = if (identical(sk, 2L)) as.numeric(s) else 0,
+            stop_after = .lasso_stop())
   if (anyNA(unlist(P[c("alpha", "nlambda", "lmr", "thresh", "dfmax", "pmax", "maxit", "type_gaussian", "kopt", "nfolds", "s_kind")])) ||
       is.na(P$standardize) || is.na(P$intercept) || is.na(P$grouped)) return(NULL)
   for (k in c("nlambda", "dfmax", "pmax", "maxit", "nfolds")) P[[k]] <- as.integer(P[[k]])
   P
+}
+## How far past the CV minimum the refits' lasso paths run: options(cvvar.lasso_stop = W) stops the paths of a
+## refit once W penalties have passed the lowest CV value without a lower one (default 20); < 0 runs them to their
+## ends, as glmnet does.
+.lasso_stop <- function() {
+  v <- getOption("cvvar.lasso_stop", 20L)
+  if (!is.numeric(v) || length(v) != 1L || is.na(v)) stop("options(cvvar.lasso_stop =) takes one whole number.", call. = FALSE)
+  as.integer(v)
 }
 .gnet_model <- function(vars, P) {
   fam <- P$family
