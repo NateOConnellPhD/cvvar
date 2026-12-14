@@ -117,7 +117,42 @@
 ## Leave-one-out, with leave-pair-out for pairwise metrics. Each fit predicts
 ## its held-out observation(s) and its training rows; the fit is null when all
 ## of these predictions are equal, for a binary outcome inside the clamp.
+## Models with C++ fits run in the block engine (loo_block() in src/engine.cpp), every fit and pair in C++; the others
+## (and every model under options(cvvar.engine = FALSE), or with a metric you define) in .cv_run_loo_r().
 .cv_run_loo <- function(xs, y, models, metrics, model_seed, binary, contrib) {
+  codes <- vapply(metrics, function(m) if (is.null(m$code)) 0L else as.integer(m$code), 0L)
+  cpp <- vapply(models, function(m) !is.null(m$cpp), TRUE) & all(codes > 0L) & !isFALSE(getOption("cvvar.engine"))
+  if (!any(cpp)) return(.cv_run_loo_r(xs, y, models, metrics, model_seed, binary, contrib))
+  a <- .cv_run_loo_engine(xs[cpp], y, models[cpp], metrics, model_seed, binary, contrib)
+  if (all(cpp)) return(a)
+  b <- .cv_run_loo_r(xs[!cpp], y, models[!cpp], metrics, model_seed, binary, contrib)
+  ord <- order(c(which(cpp), which(!cpp))); mn <- vapply(models, `[[`, "", "name"); tn <- names(metrics)
+  out <- list()
+  for (f in c("est", "defined", "s2", "null", "n_null")) { v <- rbind(a[[f]], b[[f]])[ord, , drop = FALSE]; dimnames(v) <- list(mn, tn); out[[f]] <- v }
+  for (f in c("n_rank_deficient", "n_not_converged", "n_no_pred", "n_warn")) out[[f]] <- stats::setNames(c(a[[f]], b[[f]])[ord], mn)
+  out$contrib <- if (contrib) { C <- array(NA_real_, c(length(y), length(models), length(metrics)), list(NULL, mn, tn))
+                                C[, cpp, ] <- a$contrib; C[, !cpp, ] <- b$contrib; C } else NULL
+  out
+}
+
+## The engine's leave-one-out and leave-pair-out: the dataset as one block of n rows.
+.cv_run_loo_engine <- function(xs, y, models, metrics, model_seed, binary, contrib) {
+  N <- length(y); L <- length(models); M <- length(metrics)
+  d2 <- list(vapply(models, `[[`, "", "name"), names(metrics))
+  codes <- vapply(metrics, function(m) as.integer(m$code), 0L)
+  params <- vapply(metrics, function(m) if (is.null(m$param) || is.na(m$param)) 0 else as.numeric(m$param), 0)
+  specs <- unname(lapply(models, function(m) c(m$cpp, list(seed = model_seed))))
+  z <- .cv_blocks_cpp(specs, unname(xs), as.numeric(y), matrix(seq_len(N), N, 1L), 1L, as.integer(N), 1L, matrix(1L, 1L, 1L), as.integer(N), FALSE,
+                      codes, params, binary, .P_EPS, if (binary) .NULL_LO else -Inf, if (binary) 1 - .NULL_LO else Inf, .ONECLASS_EPS,
+                      if (contrib) 1L else 0L, FALSE, matrix(0L, 0L, 0L), TRUE)
+  out <- list()
+  for (f in c("est", "defined", "s2", "null", "n_null")) out[[f]] <- matrix(z[[f]], L, M, dimnames = d2)
+  for (f in c("n_rank_deficient", "n_not_converged", "n_no_pred", "n_warn")) out[[f]] <- stats::setNames(z[[f]], d2[[1]])
+  out$contrib <- if (contrib) array(z$contrib, c(N, L, M), c(list(NULL), d2)) else NULL
+  out
+}
+
+.cv_run_loo_r <- function(xs, y, models, metrics, model_seed, binary, contrib) {
   N <- length(y); L <- length(models); M <- length(metrics)
   mn <- vapply(models, `[[`, "", "name"); tn <- names(metrics)
   kinds <- vapply(metrics, `[[`, "", "kind")

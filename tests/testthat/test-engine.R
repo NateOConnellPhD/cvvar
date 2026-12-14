@@ -64,3 +64,17 @@ test_that("a mixed set runs its C++ models in the engine and the rest in R, with
   expect_identical(b$synthetic$layers[[1]]$est, a$synthetic$layers[[1]]$est)
   expect_equal(haven_score(b)$lines, haven_score(a)$lines, tolerance = 1e-10)
 })
+
+test_that("cv_run() runs leave-one-out and leave-pair-out in the engine for C++ models, mixed with R models, as the R path does", {
+  skip_if_not_installed("glmnet"); skip_if_not_installed("rpart")
+  set.seed(9); n <- 40; df <- data.frame(matrix(rnorm(n * 4), n, 4)); df$y <- factor(rbinom(n, 1, plogis(df$X1 - df$X2)), levels = 0:1)
+  ms <- list(glm = as_cv_model(glm(y ~ ., data = df, family = binomial), df),
+             lasso = as_cv_model(glmnet::cv.glmnet(as.matrix(df[, 1:4]), df$y, family = "binomial", nfolds = 3), df, s = "lambda.min", outcome = "y"),
+             mean = cv_model(fit = function(x, y, seed) mean(y), predict = function(object, newx) rep(object, nrow(newx)), name = "mean"),
+             cart = as_cv_model(rpart::rpart(y ~ ., data = df, method = "class", control = rpart::rpart.control(minsplit = 8, cp = 0.005)), df))
+  go <- function(eng) { op <- options(cvvar.engine = eng); on.exit(options(op))
+    suppressWarnings(cv_run(ms, df[, 1:4], df$y, cv_design_loo(), c("brier", "auc", "logloss"), folds = seq_len(n), model_seed = 3L, contrib = TRUE)) }
+  a <- go(FALSE); b <- go(NULL)
+  for (f in c("est", "defined", "null", "n_null", "n_rank_deficient", "n_not_converged", "n_no_pred", "n_warn")) expect_equal(b[[f]], a[[f]], tolerance = 1e-12, label = f)
+  for (f in c("s2", "contrib")) expect_equal(b[[f]], a[[f]], tolerance = 1e-12, label = f)   # summation order
+})
