@@ -71,8 +71,13 @@ inline bool svd_thin(const arma::mat& A, arma::mat& U, arma::vec& d, arma::mat& 
 }
 
 // X b in the order of the reference BLAS dgemv ('N', alpha = 1, beta = 0) that R's %*% calls for a matrix times a
-// vector: the result starts at zero and each column with a nonzero coefficient is added in turn.
+// vector: the result starts at zero and each column with a nonzero coefficient is added in turn. R's reference BLAS is
+// Fortran built with the compiler's defaults, which fuse z + t * x into one rounding wherever the processor has a fused
+// multiply-add (Apple Silicon); this loop is left to fuse the same way, unlike the rest of cvvar (no_fma.h).
 inline arma::vec matvec_r(const arma::mat& X, const arma::vec& b) {
+#ifdef __clang__
+#pragma STDC FP_CONTRACT ON
+#endif
   const arma::uword n = X.n_rows, p = X.n_cols; arma::vec z(n, arma::fill::zeros);
   const double* x = X.memptr(); double* zz = z.memptr();
   for (arma::uword j = 0; j < p; ++j) {
