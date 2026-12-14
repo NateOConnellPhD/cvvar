@@ -140,3 +140,20 @@ test_that("rpart refits in C++ are rpart's, bit for bit", {
     a <- go(mr); b <- go(m); expect_identical(b$full$est, a$full$est); expect_identical(b$sweeps[[1]]$est, a$sweeps[[1]]$est); expect_identical(b$synthetic$full_est, a$synthetic$full_est)
   }
 })
+
+test_that("ranger forests are refit by rangerfast when it grows the installed ranger's forests, with the same runs", {
+  skip_if_not_installed("ranger"); skip_if_not_installed("rangerfast")
+  rep <- utils::packageDescription("rangerfast")[["Config/rangerfast/reproduces"]]
+  skip_if(is.null(rep) || !identical(as.character(utils::packageVersion("ranger")), rep))
+  set.seed(5); n <- 120; df <- data.frame(a = rnorm(n), b = rnorm(n), c = rbinom(n, 1, 0.4))
+  df$y <- factor(rbinom(n, 1, plogis(df$a - df$c)), levels = 0:1); df$z <- df$a + df$b + rnorm(n)
+  for (case in list(list(f = y ~ a + b + c, prob = TRUE), list(f = z ~ a + b + c, prob = FALSE))) {
+    fit <- ranger::ranger(case$f, data = df, probability = case$prob, num.trees = 40, min.node.size = 5)
+    go <- function(m) haven_runs(list(rf = m), df[, c("a", "b", "c")], df[[all.vars(case$f)[1]]], design = cv_design(5L),
+                                 metric = if (case$prob) "brier" else "mse", R = 2L, B = 4L, RQ = 4L, seed = 5L)
+    m <- as_cv_model(fit, df); op <- options(cvvar.rangerfast = FALSE); m0 <- as_cv_model(fit, df); options(op)
+    expect_true(m$rangerfast); expect_false(m0$rangerfast)
+    a <- go(m); b <- go(m0)
+    expect_identical(a$full$est, b$full$est); expect_identical(a$sweeps[[1]]$est, b$sweeps[[1]]$est); expect_identical(a$synthetic$full_est, b$synthetic$full_est)
+  }
+})

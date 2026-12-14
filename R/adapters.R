@@ -275,7 +275,7 @@ as_cv_model.rpart <- function(object, data, name = NULL, env = parent.frame(), .
 
 #' @export
 as_cv_model.ranger <- function(object, data, name = NULL, env = parent.frame(), ...) {
-  .need("ranger")
+  if (!requireNamespace("rangerfast", quietly = TRUE)) .need("ranger")
   cl <- object$call; .no_row_args(cl, "The forest")
   if (identical(object$treetype, "Classification")) stop("This is a classification forest, which predicts classes, not probabilities. ",
     "The Brier score, log-loss and AUC need probabilities: refit it with probability = TRUE.", call. = FALSE)
@@ -295,17 +295,32 @@ as_cv_model.ranger <- function(object, data, name = NULL, env = parent.frame(), 
   fast <- !xy && .plain_terms(eval(cl$formula, env), data, fp)
   cl <- .freeze_call(cl, env, drop = c(drop, if (fast) c("formula", "data"), "seed", "num.threads", "oob.error"))
   if (fast) xy <- TRUE
+  rf <- .rangerfast(cl[[1]]); if (!is.null(rf)) cl[[1]] <- rf$fit
   seed_user <- object$call$seed; if (!is.null(seed_user)) seed_user <- eval(seed_user, env)
   nt <- object$call$num.threads; nt <- if (is.null(nt)) 0L else as.integer(eval(nt, env))     # not given: every core (any count gives the same forest)
-  m <- .ranger_model(cl, fp, oc, xy, seed_user, identical(object$treetype, "Probability estimation"), matrix_input = fast, threads = nt)
+  m <- .ranger_model(cl, fp, oc, xy, seed_user, identical(object$treetype, "Probability estimation"), matrix_input = fast, threads = nt,
+                     predict_fun = if (is.null(rf)) NULL else rf$predict)
   m$name <- if (is.null(name)) "ranger" else name
-  m$deterministic <- !is.null(seed_user); m$object <- object
+  m$deterministic <- !is.null(seed_user); m$object <- object; m$rangerfast <- !is.null(rf)
   m
+}
+## Forests fit by ranger are refit by rangerfast (github.com/NateOConnellPhD/ranger, branch rangerfast) when it is
+## installed and grows the forests of the installed ranger (its DESCRIPTION's Config/rangerfast/reproduces): the same
+## forests, bit for bit from the same seed, grown and predicted faster. options(cvvar.rangerfast = FALSE) refits with
+## ranger itself. Loading rangerfast registers its methods for class ranger in place of ranger's, which give the same
+## results; R's note about it is not shown.
+.rangerfast <- function(f) {
+  if (isFALSE(getOption("cvvar.rangerfast")) || !requireNamespace("ranger", quietly = TRUE) || !identical(f, ranger::ranger)) return(NULL)
+  if (!suppressMessages(requireNamespace("rangerfast", quietly = TRUE))) return(NULL)
+  rep <- utils::packageDescription("rangerfast")[["Config/rangerfast/reproduces"]]
+  if (is.null(rep) || !identical(as.character(utils::packageVersion("ranger")), rep)) return(NULL)
+  list(fit = getExportedValue("rangerfast", "ranger"), predict = utils::getFromNamespace("predict.ranger", "rangerfast"))
 }
 ## Threads: a forest grown from a seed is the same at any number of threads (tested), so the refits use the threads of
 ## the user's call when cvvar runs in this session and one thread inside cvvar's parallel workers.
-.ranger_model <- function(cl, fp, oc, xy, seed_user, prob, matrix_input = FALSE, threads = 1L) {
+.ranger_model <- function(cl, fp, oc, xy, seed_user, prob, matrix_input = FALSE, threads = 1L, predict_fun = NULL) {
   nt <- function() if (isTRUE(getOption("cvvar.worker"))) 1L else threads
+  pr <- if (is.null(predict_fun)) stats::predict else predict_fun
   m <- cv_model(
     fit = function(x, y, seed) {
       s <- if (is.null(seed_user)) seed else seed_user
@@ -313,7 +328,7 @@ as_cv_model.ranger <- function(object, data, name = NULL, env = parent.frame(), 
       else .eval_call(cl, data = .train_frame(x, y, fp$outcome, oc), seed = s, num.threads = nt(), oob.error = FALSE)
     },
     predict = function(object, newx) {
-      p <- stats::predict(object, data = newx, num.threads = nt())$predictions
+      p <- pr(object, data = newx, num.threads = nt())$predictions
       if (prob) as.numeric(p[, as.character(oc$positive)]) else as.numeric(p)
     },
     prepare = if (matrix_input) function(X) { M <- as.matrix(X[, fp$vars, drop = FALSE]); storage.mode(M) <- "double"; M } else function(X) X[, fp$vars, drop = FALSE])

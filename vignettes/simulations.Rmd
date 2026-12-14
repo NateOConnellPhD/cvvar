@@ -15,7 +15,7 @@ This vignette runs the simulations of O'Connell and Speiser (2026), *Efficient e
 
 ## Before running
 
-The forests are fit by `ranger`. The simulations use the fork at `NateOConnellPhD/ranger`, which grows the same forests faster, and the drivers stop if another `ranger` is installed. Installing cvvar from GitHub with its dependencies installs the fork:
+The forests are fit by `ranger` 0.18.0 and refit by rangerfast, which grows the same forests faster, and the drivers stop unless rangerfast is installed and grows the forests of the installed `ranger`. Installing cvvar from GitHub with its dependencies installs rangerfast:
 
 ```{r}
 remotes::install_github("NateOConnellPhD/cvvar", dependencies = TRUE, build_vignettes = TRUE)

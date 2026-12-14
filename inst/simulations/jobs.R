@@ -122,9 +122,11 @@ sim_run_dataset <- function(cell, index, dir, B = 50L, RQ = 100L, layers = NULL,
   hv$runs$working_model$xgen$X <- NULL; hv$runs$working_model$xgen$D <- NULL     # regenerated from the dataset's seed
   pkg <- utils::packageDescription("cvvar")
   rg <- if (requireNamespace("ranger", quietly = TRUE)) utils::packageDescription("ranger") else list(Version = NA_character_)
+  rf <- if (requireNamespace("rangerfast", quietly = TRUE)) utils::packageDescription("rangerfast") else list(Version = NA_character_)
   sim_put(list(key = cell$key, index = index, cell = cell, haven = hv, versions = scored, minutes = (proc.time()[["elapsed"]] - t0) / 60, full_data_fit_failed = failed,
                cvvar_version = pkg$Version, cvvar_commit = cvvar:::.cvvar_commit(pkg),
                ranger_version = rg$Version, ranger_commit = if (is.null(rg$RemoteSha)) NA_character_ else rg$RemoteSha,
+               rangerfast_version = rf$Version, rangerfast_commit = if (is.null(rf$RemoteSha)) NA_character_ else rf$RemoteSha,
                created = format(Sys.time())), f)
   TRUE
 }
@@ -176,14 +178,19 @@ sim_dispatch <- function(queue, cells, dir, opts, workers, heartbeat = 5) {
   bad
 }
 
-## The simulations run on Nate's fork of ranger (github.com/NateOConnellPhD/ranger, branch fast-grow): the same forests,
-## grown faster. Every dataset file records the ranger version and commit. Stop here if another ranger is installed.
+## The simulations fit their forests with ranger and refit them with rangerfast (github.com/NateOConnellPhD/ranger,
+## branch rangerfast), which grows the forests of the ranger version it reproduces, bit for bit, faster. Every dataset
+## file records the ranger and rangerfast versions and rangerfast's commit. Stop here unless rangerfast is installed and
+## reproduces the installed ranger.
 sim_check_ranger <- function() {
   if (isTRUE(getOption("cvvar.sim_any_ranger"))) return(invisible(TRUE))
-  d <- tryCatch(utils::packageDescription("ranger"), error = function(e) NULL)
-  fork <- !is.null(d) && identical(d$RemoteUsername, "NateOConnellPhD") && identical(d$RemoteRepo, "ranger")
-  if (!fork) stop("The simulations need the ranger fork. Install it with\n  remotes::install_github(\"NateOConnellPhD/ranger@fast-grow\")\n",
-                  "then restart R. Installed now: ranger ", if (is.null(d)) "none" else d$Version, call. = FALSE)
+  rg <- tryCatch(as.character(utils::packageVersion("ranger")), error = function(e) "none")
+  rf <- suppressWarnings(utils::packageDescription("rangerfast"))
+  rep <- if (is.list(rf)) rf[["Config/rangerfast/reproduces"]] else NULL
+  if (is.null(rep) || !identical(rg, rep))
+    stop("The simulations refit their forests with rangerfast, which grows the forests of ranger ", if (is.null(rep)) "0.18.0" else rep,
+         ". Install both with\n  install.packages(\"ranger\")\n  remotes::install_github(\"NateOConnellPhD/ranger@rangerfast\")\n",
+         "then restart R. Installed now: ranger ", rg, ", rangerfast ", if (is.list(rf)) rf$Version else "none", call. = FALSE)
   invisible(TRUE)
 }
 sim_check_ranger()

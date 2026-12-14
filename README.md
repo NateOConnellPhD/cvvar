@@ -11,6 +11,12 @@ remotes::install_github("NateOConnellPhD/cvvar")
 
 The package compiles C++ code, so macOS needs Xcode's command line tools (`xcode-select --install`). Nothing else is needed: the package links no BLAS, LAPACK or Fortran library.
 
+If you fit random forests, we encourage you to install [rangerfast](https://github.com/NateOConnellPhD/ranger/tree/rangerfast), our fork of `ranger` that grows the same forests about twice as fast. cvvar then refits your `ranger` forests with it: the same forests, bit for bit, in about half the time, as long as your `ranger` is the version rangerfast reproduces (0.18.0, the current CRAN release).
+
+```r
+remotes::install_github("NateOConnellPhD/ranger@rangerfast")
+```
+
 ## Use
 
 Fit your model as you normally would, then give the fit and its data to `haven()`:
