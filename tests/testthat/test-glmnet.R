@@ -1,4 +1,4 @@
-test_that("glmnet() and cv.glmnet() in C++ are glmnet's, bit for bit", {
+test_that("glmnet() and cv.glmnet() in C++ are glmnet's: fits bit for bit, predictions to the last digits", {
   skip_if_not_installed("glmnet")
   RNGkind("Mersenne-Twister", "Inversion", "Rejection")
   P0 <- list(family = 0L, alpha = 1, nlambda = 100L, lmr = -1, lambda = numeric(0), standardize = TRUE, intercept = TRUE, thresh = 1e-7, dfmax = -1L, pmax = -1L,
@@ -15,7 +15,8 @@ test_that("glmnet() and cv.glmnet() in C++ are glmnet's, bit for bit", {
       set.seed(9); cg <- suppressWarnings(glmnet::cv.glmnet(X, y, family = fam, alpha = 0.7, nfolds = 5, type.measure = tm))
       r <- cvvar:::.gnet_cv_cpp(X, as.numeric(y), P, 9L, integer(0))
       expect_identical(r$lambda_min, cg$lambda.min); expect_identical(r$lambda_1se, cg$lambda.1se)
-      expect_identical(cvvar:::.gnet_predict_cpp(r, r$s, P$family, X[1:10, ]), as.numeric(predict(cg, X[1:10, ], type = "response")))
+      # predict.glmnet() multiplies through R's matrix product, whose last digits depend on how R was built
+      expect_equal(cvvar:::.gnet_predict_cpp(r, r$s, P$family, X[1:10, ]), as.numeric(predict(cg, X[1:10, ], type = "response")), tolerance = 1e-12)
     }
   }
 })
@@ -29,8 +30,8 @@ test_that("a cv.glmnet fit runs in C++ through the adapter with the same runs as
   op <- options(cvvar.lasso_stop = -1); m <- as_cv_model(fit, df, s = "lambda.min", outcome = "y"); options(op); expect_identical(m$gnet$stop_after, -1L)
   go <- function(mm) suppressWarnings(haven_runs(list(lasso = mm), df[, 1:6], df$y, design = cv_design(5L), metric = c("brier", "auc"), R = 2L, B = 6L, RQ = 6L, seed = 3L))
   a <- go(mr); b <- go(m)
-  expect_identical(b$full$est, a$full$est); expect_identical(b$sweeps[[1]]$est, a$sweeps[[1]]$est); expect_identical(b$synthetic$full_est, a$synthetic$full_est)
-  expect_identical(b$full$n_warn, a$full$n_warn)
+  expect_equal(b$full$est, a$full$est, tolerance = 1e-12); expect_equal(b$sweeps[[1]]$est, a$sweeps[[1]]$est, tolerance = 1e-12)   # R's refit predicts through R's matrix product
+  expect_equal(b$synthetic$full_est, a$synthetic$full_est, tolerance = 1e-12); expect_identical(b$full$n_warn, a$full$n_warn)
 })
 
 test_that("cv.glmnet refits fit their paths one penalty at a time, as glmnet fits them, and stop past the CV minimum", {

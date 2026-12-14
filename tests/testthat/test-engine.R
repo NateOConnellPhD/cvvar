@@ -38,9 +38,10 @@ test_that("the block engine runs cv.glmnet and rpart models as the R path does (
     suppressWarnings(haven_runs(ms, df[, 1:5], df$y, design = design, metric = c("brier", "auc"), R = R, B = 4L, RQ = 4L, seed = 7L)) }
   for (cfg in list(list(cv_design(5L), 2L), list(cv_design_loo(), 1L))) {
     a <- go(FALSE, cfg[[1]], cfg[[2]]); b <- go(TRUE, cfg[[1]], cfg[[2]])
-    for (f in c("est", "null", "n_null", "n_warn", "n_no_pred")) expect_identical(b$full[[f]], a$full[[f]], label = f)
+    for (f in c("null", "n_null", "n_warn", "n_no_pred")) expect_identical(b$full[[f]], a$full[[f]], label = f)
+    expect_equal(b$full$est, a$full$est, tolerance = 1e-12)   # the R path's cv.glmnet predicts through R's matrix product
     for (f in c("s2", "contrib")) expect_equal(b$full[[f]], a$full[[f]], tolerance = 1e-13, label = f)   # as for the other kinds: summation order
-    expect_identical(b$sweeps[[1]]$est, a$sweeps[[1]]$est); expect_identical(b$sweeps[[1]]$obs_count, a$sweeps[[1]]$obs_count)
+    expect_equal(b$sweeps[[1]]$est, a$sweeps[[1]]$est, tolerance = 1e-12); expect_identical(b$sweeps[[1]]$obs_count, a$sweeps[[1]]$obs_count)
     for (f in c("s2", "obs_sum")) expect_equal(b$sweeps[[1]][[f]], a$sweeps[[1]][[f]], tolerance = 1e-13, label = f)
     for (f in c("full_est", "half_est")) expect_equal(b$synthetic[[f]], a$synthetic[[f]], tolerance = 1e-13, label = f)   # last-digit rounding
   }
