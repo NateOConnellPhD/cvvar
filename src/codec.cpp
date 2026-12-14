@@ -2,6 +2,7 @@
 // predictors that are all numeric or two-valued: column j of the result is column idx[j] of M, or, for a
 // two-valued predictor, v1[j] where that column exceeds 0.5 and v0[j] elsewhere (NA where it is NA).
 
+#include "no_fma.h"
 #include <Rcpp.h>
 
 // [[Rcpp::export(.decode_numeric_cpp)]]

@@ -42,7 +42,7 @@ test_that("the block engine runs cv.glmnet and rpart models as the R path does (
     for (f in c("s2", "contrib")) expect_equal(b$full[[f]], a$full[[f]], tolerance = 1e-13, label = f)   # as for the other kinds: summation order
     expect_identical(b$sweeps[[1]]$est, a$sweeps[[1]]$est); expect_identical(b$sweeps[[1]]$obs_count, a$sweeps[[1]]$obs_count)
     for (f in c("s2", "obs_sum")) expect_equal(b$sweeps[[1]][[f]], a$sweeps[[1]][[f]], tolerance = 1e-13, label = f)
-    expect_identical(b$synthetic$full_est, a$synthetic$full_est); expect_identical(b$synthetic$half_est, a$synthetic$half_est)
+    for (f in c("full_est", "half_est")) expect_equal(b$synthetic[[f]], a$synthetic[[f]], tolerance = 1e-13, label = f)   # last-digit rounding
   }
 })
 

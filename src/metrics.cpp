@@ -1,5 +1,6 @@
 // Metrics computed from the held-out predictions of one CV run.
 
+#include "no_fma.h"
 #include <Rcpp.h>
 #include "score_core.h"
 #include <algorithm>

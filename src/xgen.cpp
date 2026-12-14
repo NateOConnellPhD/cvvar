@@ -4,6 +4,7 @@
 // the matrix operations are Eigen's, so the results agree with the R code to rounding. The fold draw is R's sample()
 // from the task seed (rrng.h).
 
+#include "no_fma.h"
 #include <RcppEigen.h>
 // [[Rcpp::depends(RcppEigen)]]
 #include <vector>

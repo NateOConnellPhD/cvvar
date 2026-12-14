@@ -21,9 +21,9 @@ Other contributors:
   \item Kenneth Tay (glmnet's solver in src/glmnetpp) [contributor, copyright holder]
   \item Noah Simon (glmnet's solver in src/glmnetpp) [contributor, copyright holder]
   \item James Yang (glmnet's solver in src/glmnetpp (glmnetpp)) [contributor, copyright holder]
-  \item Terry Therneau (rpart's C code in src) [contributor, copyright holder]
-  \item Beth Atkinson (rpart's C code in src) [contributor, copyright holder]
-  \item Brian Ripley (rpart's C code in src) [contributor, copyright holder]
+  \item Terry Therneau (rpart's R code followed in src/rpart_cpp.cpp) [contributor, copyright holder]
+  \item Beth Atkinson (rpart's R code followed in src/rpart_cpp.cpp) [contributor, copyright holder]
+  \item Brian Ripley (rpart's R code followed in src/rpart_cpp.cpp) [contributor, copyright holder]
   \item R Core Team (R's random number generation and random variates in src/rrng.h and src/rrng_dist.h) [contributor, copyright holder]
 }
 

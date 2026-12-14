@@ -11,9 +11,9 @@ Authors@R: c(person("Nathaniel", "O'Connell", role = c("aut", "cre"),
     person("Kenneth", "Tay", role = c("ctb", "cph"), comment = "glmnet's solver in src/glmnetpp"),
     person("Noah", "Simon", role = c("ctb", "cph"), comment = "glmnet's solver in src/glmnetpp"),
     person("James", "Yang", role = c("ctb", "cph"), comment = "glmnet's solver in src/glmnetpp (glmnetpp)"),
-    person("Terry", "Therneau", role = c("ctb", "cph"), comment = "rpart's C code in src"),
-    person("Beth", "Atkinson", role = c("ctb", "cph"), comment = "rpart's C code in src"),
-    person("Brian", "Ripley", role = c("ctb", "cph"), comment = "rpart's C code in src"),
+    person("Terry", "Therneau", role = c("ctb", "cph"), comment = "rpart's R code followed in src/rpart_cpp.cpp"),
+    person("Beth", "Atkinson", role = c("ctb", "cph"), comment = "rpart's R code followed in src/rpart_cpp.cpp"),
+    person("Brian", "Ripley", role = c("ctb", "cph"), comment = "rpart's R code followed in src/rpart_cpp.cpp"),
     person("R Core Team", role = c("ctb", "cph"), comment = "R's random number generation and random variates in src/rrng.h and src/rrng_dist.h"))
 Description: Computes HAVEN, the half-sample anchored variance extrapolated
     to n, for the variance of a cross-validation estimate of predictive

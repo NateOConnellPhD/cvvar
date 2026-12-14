@@ -1,4 +1,5 @@
 // R's generator from C++ (rrng.h): exports used by the package and by the tests that check it against R.
+#include "no_fma.h"
 #include <Rcpp.h>
 #include "rrng.h"
 

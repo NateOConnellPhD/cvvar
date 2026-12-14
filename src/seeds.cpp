@@ -7,6 +7,7 @@
 // the task only, so a task's random numbers do not depend on which worker runs
 // it or in what order tasks finish.
 
+#include "no_fma.h"
 #include <Rcpp.h>
 #include <cstdint>
 

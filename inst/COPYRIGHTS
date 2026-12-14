@@ -10,17 +10,11 @@ cv.fishnet(), cvcompute(), cvstats() and getOptcv.glmnet() (same copyright and l
 ElnetDriver::fit, FitPathBinomial, FitPathGaussian and ElnetPathCRTPBase::fit, opened up to fit a path one penalty at a
 time (same copyright and license).
 
-cvvar also includes, in src (anova.c, anovapred.c, branch.c, bsplit.c, choose_surg.c, fix_cp.c, free_tree.c,
-gini.c, graycode.c, insert_split.c, make_cp_list.c, make_cp_table.c, mysort.c, nodesplit.c, partition.c, poisson.c,
-pred_rpart.c, print_tree.c, rpart.c, rpart_callback.c, rpartexp.c, rpartexp2.c, rpcountup.c, rpmatrix.c, rundown.c,
-rundown2.c, surrogate.c, usersplit.c, xpred.c, xval.c and the headers func_table.h, node.h, rpart.h, rpartproto.h),
-the C code of the R package rpart 4.1.23, unchanged:
+src/rpart_cpp.cpp follows the R code of the R package rpart's rpart(), rpart.class(), rpart.anova(), rpart.control(),
+pred.rpart() and predict.rpart() (rpart's compiled routines are called from the installed rpart, not copied):
 
   Copyright (C) Terry Therneau, Beth Atkinson and Brian Ripley. Licensed under the GNU General Public License,
   version 2 or 3. Source: https://CRAN.R-project.org/package=rpart
-
-src/rpart_cpp.cpp follows the R code of rpart's rpart(), rpart.class(), rpart.anova(), rpart.control(), pred.rpart()
-and predict.rpart() (same copyright and license).
 
 src/rrng.h reproduces R's Mersenne-Twister generator, set.seed(), unif_rand(), norm_rand() (Inversion),
 R_unif_index() (Rejection) and sample(), and src/rrng_dist.h R's exp_rand(), rgamma(), rpois() and rnbinom_mu()

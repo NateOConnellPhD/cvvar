@@ -3,6 +3,7 @@
 // The R code it replaces (.wm_cal_r(), .wm_count_r() in R/working_model.R) made the same draws in the same order on
 // R's generator; the products are Eigen's (linalg.h).
 
+#include "no_fma.h"
 #include "linalg.h"
 #include "rrng.h"
 #include "seeds.h"

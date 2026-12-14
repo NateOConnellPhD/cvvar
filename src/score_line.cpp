@@ -3,6 +3,7 @@
 // optimize() through a copy of R's Brent_fmin()), returning the details list with its fields in the order the R
 // code created them. The R code is kept in R/score.R as .score_line_r() for checking.
 
+#include "no_fma.h"
 #include <Rcpp.h>
 #include <Rmath.h>
 #include <cfloat>

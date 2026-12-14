@@ -3,6 +3,7 @@
 // Phi2(y, y; rho) = Phi(y)^2 - integral over u in (asin rho, 0) of exp(-y^2 / (1 + sin u)) / (2 pi),
 // integrated by adaptive Gauss-Kronrod (7-15) to relative tolerance 1e-13.
 
+#include "no_fma.h"
 #include <Rcpp.h>
 #include <Rmath.h>
 #include <cmath>

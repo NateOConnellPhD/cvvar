@@ -10,6 +10,7 @@
 //
 // Solves, decompositions and large products are Eigen's (linalg.h).
 
+#include "no_fma.h"
 #include "linalg.h"
 // [[Rcpp::depends(RcppArmadillo, RcppEigen)]]
 

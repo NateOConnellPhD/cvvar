@@ -8,6 +8,7 @@
 //
 // Family codes: see glm_core.h (16 * family + link, + 256 for quasi families).
 
+#include "no_fma.h"
 #include <RcppArmadillo.h>
 #include <Rmath.h>
 // [[Rcpp::depends(RcppArmadillo)]]

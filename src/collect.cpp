@@ -1,6 +1,7 @@
 // Collecting the output of the sweep tasks into arrays, in C++ (a deep estimate has tens of thousands of block runs
 // per dataset). Same arrays as the R collector it replaces.
 
+#include "no_fma.h"
 #include <Rcpp.h>
 
 // blocks: list over the S tasks of one layer, each a list of nb block results (lists with est, defined, s2, null,

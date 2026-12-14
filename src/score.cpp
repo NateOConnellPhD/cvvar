@@ -1,6 +1,7 @@
 // The scorer's numerical pieces in C++: the working model's ratio at a layer with its jackknife, the depth-4
 // estimate F(A; Gamma) and its Monte Carlo variance, and the per-observation averages of the degrees of freedom.
 
+#include "no_fma.h"
 #include <Rcpp.h>
 #include <cmath>
 #include <vector>

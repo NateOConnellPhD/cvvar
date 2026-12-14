@@ -1,6 +1,7 @@
 // k-nearest-neighbor regression (mean of the k nearest training outcomes, Euclidean distance on the columns as
 // given), in C++. Ties in distance are broken by the lower training row.
 
+#include "no_fma.h"
 #include <RcppArmadillo.h>
 // [[Rcpp::depends(RcppArmadillo)]]
 

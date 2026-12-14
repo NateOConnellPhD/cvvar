@@ -5,6 +5,7 @@
 // sample.int for the outcome), so the result is the R code's. The normal draws of the smoothing step come from
 // their own streams and are passed in.
 
+#include "no_fma.h"
 #include <Rcpp.h>
 #include <Rmath.h>
 #include <R_ext/Random.h>

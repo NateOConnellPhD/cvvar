@@ -1,32 +1,34 @@
-// rpart() refits in C++: rpart 4.1.23's C code (Therneau, Atkinson and Ripley; GPL-2 | GPL-3; the files rpart.c,
-// partition.c, ... in this directory, unchanged but for its routine registration, which is not used) called directly,
-// with rpart()'s R code for numeric predictors and the "class" and "anova" methods done step for step: rpart.class()
-// and rpart.anova(), rpart.control()'s option vector, the frame rpart() builds, pred.rpart() and predict.rpart().
+// rpart() refits in C++: rpart()'s R code for numeric predictors and the "class" and "anova" methods done step for step
+// (rpart.class() and rpart.anova(), rpart.control()'s option vector, the frame rpart() builds, pred.rpart() and
+// predict.rpart()), with the tree grown and predicted by the installed rpart's own compiled routines (C_rpart and
+// C_pred_rpart), so that a refit is the user's rpart on every platform, however that rpart was compiled.
 // The internal cross-validation (xval) is skipped: it never changes the tree or its predictions (tested), only the
 // cp table's cross-validated error, which prediction does not use.
 
+#include "no_fma.h"
 #include <Rcpp.h>
 #include <R_ext/Memory.h>
 #include <vector>
 #include <algorithm>
 #include "rpart_cpp.h"
 
-extern "C" {
-SEXP rpart(SEXP ncat2, SEXP method2, SEXP opt2, SEXP parms2, SEXP xvals2, SEXP xgrp2, SEXP ymat2, SEXP xmat2, SEXP wt2, SEXP ny2, SEXP cost2);
-SEXP pred_rpart(SEXP dimx, SEXP nnode, SEXP nsplit, SEXP dimc, SEXP nnum, SEXP nodes2, SEXP vnum, SEXP split2, SEXP csplit2, SEXP usesur,
-                SEXP xdata2, SEXP xmiss2);
-}
-
 namespace rpt {
 namespace {
 
 struct CallData { SEXP args[12]; int nargs; bool pred; SEXP result; };
+// .Call(rpart:::C_rpart, ...) or .Call(rpart:::C_pred_rpart, ...), as rpart() and pred.rpart() make it
 SEXP body(void* d) {
   CallData* c = static_cast<CallData*>(d);
-  return c->pred ? pred_rpart(c->args[0], c->args[1], c->args[2], c->args[3], c->args[4], c->args[5], c->args[6], c->args[7], c->args[8],
-                              c->args[9], c->args[10], c->args[11])
-                 : rpart(c->args[0], c->args[1], c->args[2], c->args[3], c->args[4], c->args[5], c->args[6], c->args[7], c->args[8],
-                         c->args[9], c->args[10]);
+  SEXP ns = PROTECT(R_FindNamespace(PROTECT(Rf_mkString("rpart"))));
+  SEXP fn = PROTECT(Rf_findVarInFrame(ns, Rf_install(c->pred ? "C_pred_rpart" : "C_rpart")));
+  if (fn == R_UnboundValue) Rf_error("rpart's compiled routines were not found");
+  if (TYPEOF(fn) == PROMSXP) fn = Rf_eval(fn, ns);
+  SEXP args = PROTECT(Rf_allocList(c->nargs)), q = args;
+  for (int i = 0; i < c->nargs; ++i, q = CDR(q)) SETCAR(q, c->args[i]);
+  SEXP call = PROTECT(Rf_lcons(Rf_install(".Call"), PROTECT(Rf_cons(fn, args))));
+  SEXP res = Rf_eval(call, R_BaseEnv);
+  UNPROTECT(6);
+  return res;
 }
 SEXP on_error(SEXP, void*) { return R_NilValue; }
 // rpart's C code signals errors through R; they are caught here (R_NilValue) instead of unwinding through C++
@@ -50,7 +52,7 @@ Tree fit(const double* X, int n, int p, const double* y, const Params& P) {
     parms = Rcpp::NumericVector::create(pr1, pr2, 0.0, 1.0, 1.0, 0.0, (double) P.split);
   } else { for (int i = 0; i < n; ++i) ymat[i] = y[i]; parms = Rcpp::NumericVector::create(0.0); }
   Rcpp::NumericMatrix xm(n, p); std::copy(X, X + (std::size_t) n * p, xm.begin());
-  CallData c; c.pred = false;
+  CallData c; c.pred = false; c.nargs = 11;
   SEXP a[11] = {ncat, method, opt, parms, xvals, xgrp, ymat, xm, wt, ny, cost}; std::copy(a, a + 11, c.args);
   SEXP res = PROTECT(safe_call(c));
   if (Rf_isNull(res)) { UNPROTECT(1); vmaxset(vmax); return t; }
@@ -95,7 +97,7 @@ bool predict(const Tree& t, const double* Xnew, int m, int ld, int p, double* ou
                       dimc = Rcpp::IntegerVector::create(0, 0), nnum(t.nnum.begin(), t.nnum.end()), nodes(t.nodes.begin(), t.nodes.end()),
                       vnum(t.vnum.begin(), t.vnum.end()), csplit(0), usesur = Rcpp::IntegerVector::create(t.usesur);
   Rcpp::NumericVector split(t.split.begin(), t.split.end());
-  CallData c; c.pred = true;
+  CallData c; c.pred = true; c.nargs = 12;
   SEXP a[12] = {dimx, nnode, nsplit, dimc, nnum, nodes, vnum, split, csplit, usesur, xd, xmiss}; std::copy(a, a + 12, c.args);
   SEXP res = PROTECT(safe_call(c));
   bool ok = !Rf_isNull(res);

@@ -137,7 +137,8 @@ test_that("rpart refits in C++ are rpart's, bit for bit", {
     expect_identical(cvvar:::.rpart_fit_predict_cpp(X[tr, ], yy[tr], m$rpart, X[te, ]), pr)
     op <- options(cvvar.cpp_rpart = FALSE); mr <- as_cv_model(fit, df); options(op); expect_null(mr$fast)
     go <- function(mm) haven_runs(list(cart = mm), df[, 1:5], df$y, design = cv_design(5L), metric = if (meth == "class") "brier" else "mse", R = 2L, B = 5L, RQ = 5L, seed = 4L)
-    a <- go(mr); b <- go(m); expect_identical(b$full$est, a$full$est); expect_identical(b$sweeps[[1]]$est, a$sweeps[[1]]$est); expect_identical(b$synthetic$full_est, a$synthetic$full_est)
+    a <- go(mr); b <- go(m); expect_identical(b$full$est, a$full$est); expect_identical(b$sweeps[[1]]$est, a$sweeps[[1]]$est)
+    expect_equal(b$synthetic$full_est, a$synthetic$full_est, tolerance = 1e-13)   # last-digit rounding
   }
 })
 

@@ -5,6 +5,7 @@
 // FitPathBinomial, FitPathGaussian) and of its path loop (ElnetPathCRTPBase::fit) opened up so the four paths advance
 // together, and stops them P.stop_after penalties past the CV minimum (cv_full() is the call that runs them to their ends).
 
+#include "no_fma.h"
 #include <RcppEigen.h>
 // [[Rcpp::depends(RcppEigen)]]
 #include <glmnetpp>

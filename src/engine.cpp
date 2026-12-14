@@ -4,6 +4,7 @@
 // scores every built-in metric. It replaces, block for block, the R path set.seed() -> .draw_folds() -> .cv_run(),
 // and returns the arrays the collector builds. Results are identical to that path.
 
+#include "no_fma.h"
 #include <RcppArmadillo.h>
 #include "rrng.h"
 #include "glm_core.h"

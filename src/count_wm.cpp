@@ -8,6 +8,7 @@
 // a_s keeps the mean of y and phi_s the variance of y over the observed rows; s is chosen so that ridge's 10-fold CV
 // Poisson deviance on synthetic data matches the observed one.
 
+#include "no_fma.h"
 #include "linalg.h"
 #include <Rmath.h>
 // [[Rcpp::depends(RcppArmadillo, RcppEigen)]]
