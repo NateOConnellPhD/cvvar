@@ -7,6 +7,8 @@
 ##   coverage                of the target R by the interval, with both miss rates
 ##   interval variance ratio {(U - L) / (2 * 1.96)}^2 / V_{n,R0}
 ##   scaling variance ratio  kappa-hat / kappa(P), and the naive (h / n) / kappa(P)
+##   HS                      (h / n) W through HAVEN's split-noise step, degrees of freedom and interval (cvvar:::.hs_line()):
+##                           coverage, miss rates and interval variance ratio next to HAVEN's, on the same datasets
 ##   true-variance interval  the reported estimate +- 1.96 sqrt(V_{n,R0})
 ## =================================================================================================
 
@@ -36,6 +38,10 @@ sim_collect <- function(dir) {
                     regimes = L$regimes, exists = L$exists, null_runs = nulls, kappa = L$kappa, coef_ratio = L$coef_ratio,
                     hs = vapply(det, function(z) if (is.null(z$hs)) NA_real_ else z$hs, 0), minutes = x$minutes,
                     template = L$model %in% x$full_data_fit_failed, wm_z = wz, ridge_null = identical(edge, "null"), stringsAsFactors = FALSE)
+    hsl <- lapply(det, function(z) cvvar:::.hs_line(x$haven$runs, z))
+    hsf <- function(f) vapply(hsl, function(z) if (is.null(z)) NA_real_ else z[[f]], 0)
+    d$hs <- hsf("variance"); d$hs_df <- hsf("df"); d$hs_lower <- hsf("lower"); d$hs_upper <- hsf("upper")
+    d$hs_scale <- vapply(hsl, function(z) if (is.null(z)) NA_character_ else z$scale, "")
     if (is.list(tr)) {
       ij <- cbind(d$model, d$metric)
       d$truth_V <- tr$V_nR0[ij]; d$target <- tr$target[ij]; d$kappa_P <- tr$kappa_P[ij]
@@ -56,10 +62,13 @@ sim_rows <- function(D, min_datasets = 1L) {
     cover <- x$lower <= x$target & x$target <= x$upper
     tv <- abs(x$estimate - x$target) <= SIM_Z * sqrt(x$truth_V)
     ivr <- ((x$upper - x$lower) / (2 * SIM_Z))^2 / x$truth_V
+    hivr <- ((x$hs_upper - x$hs_lower) / (2 * SIM_Z))^2 / x$truth_V
     data.frame(row = x$row[1], key = x$key[1], arm = x$arm[1], part = x$part[1], n = x$n[1], model = x$model[1], metric = x$metric[1],
                datasets = nrow(x), coverage = mean(cover), miss_low = mean(x$upper < x$target), miss_high = mean(x$lower > x$target),
                vr_mean = mean(x$V / x$truth_V), vr_median = stats::median(x$V / x$truth_V), ivr_median = stats::median(ivr[is.finite(ivr)]),
                hs_vr_median = stats::median(x$hs / x$truth_V), true_var_coverage = mean(tv),
+               hs_coverage = mean(x$hs_lower <= x$target & x$target <= x$hs_upper), hs_miss_low = mean(x$hs_upper < x$target),
+               hs_miss_high = mean(x$hs_lower > x$target), hs_ivr_median = stats::median(hivr[is.finite(hivr)]),
                scaling_vr_median = stats::median(x$kappa / x$kappa_P), naive_scaling_vr = (x$h[1] / x$n[1]) / x$kappa_P[1],
                two_regime_share = mean(x$regimes == "two"), null_share = mean(x$null_runs), template_datasets = sum(x$template), coef_ratio = x$coef_ratio[1],
                chance = sim_chance(nrow(x)), wm_flag_share = mean(is.finite(x$wm_z) & abs(x$wm_z) > SIM_WM_Z), ridge_null_share = mean(x$ridge_null),
@@ -91,8 +100,22 @@ sim_table_scaling <- function(D) {
   unp <- R$model %in% c("glm", "lm") & is.finite(R$coef_ratio) & R$coef_ratio > 0.3
   tb <- function(s, lab) data.frame(rows = lab, n = sum(s), `HAVEN closer than naive (%)` = round(100 * mean(abs(log(R$scaling_vr_median[s])) < abs(log(R$naive_scaling_vr[s]))), 0),
                                     `median abs log VR, HAVEN` = round(stats::median(abs(log(R$scaling_vr_median[s]))), 3),
-                                    `median abs log VR, naive` = round(stats::median(abs(log(R$naive_scaling_vr[s]))), 3), check.names = FALSE)
+                                    `median abs log VR, naive` = round(stats::median(abs(log(R$naive_scaling_vr[s]))), 3),
+                                    `h/n > kappa(P) (%)` = round(100 * mean(R$naive_scaling_vr[s] > 1), 0), check.names = FALSE)
   rbind(tb(rep(TRUE, nrow(R)), "all"), tb(unp, "unpenalized, p/m_h > 0.3"), tb(!unp, "the rest"))
+}
+
+## HS against HAVEN, per row, on the same datasets: lines without null runs (null_runs = FALSE) or with them (TRUE).
+## "target < L" is the share of datasets whose target lies below the interval's lower end, "target > U" above its upper end;
+## IVR is the interval variance ratio against the same truth.
+sim_table_hs <- function(D, null_runs) {
+  R <- sim_rows(D[D$null_runs == null_runs, , drop = FALSE])
+  if (!nrow(R)) return(data.frame(note = "no row"))
+  r3 <- function(v) round(v, 3)
+  data.frame(row = R$row, datasets = R$datasets,
+             `HAVEN coverage` = r3(R$coverage), `HAVEN target < L` = r3(R$miss_high), `HAVEN target > U` = r3(R$miss_low), `HAVEN median IVR` = r3(R$ivr_median),
+             `HS coverage` = r3(R$hs_coverage), `HS target < L` = r3(R$hs_miss_high), `HS target > U` = r3(R$hs_miss_low), `HS median IVR` = r3(R$hs_ivr_median),
+             mark = R$mark, check.names = FALSE, stringsAsFactors = FALSE)
 }
 
 ## Scaling variance ratio for unpenalized regression by p / m_h.

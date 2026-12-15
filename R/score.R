@@ -256,6 +256,32 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
   d
 }
 
+## HS, the half-sample comparator of the paper: (h / n) W in place of W kappa-hat, through HAVEN's split-noise step,
+## degrees of freedom and interval. Its degrees of freedom keep the split variance of W and the sampling term and drop
+## the synthetic-ratio and null-rate terms, which HS does not use; a line with null runs is still (h / n) W. From a line
+## HAVEN scored (`d`, one element of `details`) and the runs it was scored from. NULL for a line HAVEN could not score.
+.hs_line <- function(runs, d, alpha = 0.05) {
+  if (!isTRUE(d$exists) || is.null(d$df_terms)) return(NULL)
+  l <- d$model; m <- d$metric; n <- d$n; R0 <- d$R0; B <- d$B; W <- d$W; Nh <- d$N_hat; tt <- d$df_terms
+  V1 <- W * d$h / n; V <- max(V1 - Nh, 0) + Nh / R0
+  s2 <- stats::var(d$w) / (B * W^2) + tt[["sampling_W"]]
+  e <- list(estimate = d$estimate, V_haven = V, df = .split_noise_df(V1, V, s2, tt, Nh, R0, n))
+  sw <- runs$sweeps[[1]]; H <- sw$est[seq_len(B), , l, m, drop = FALSE]; om <- sw$null[seq_len(B), , l, m, drop = FALSE]
+  any_null <- any(runs$full$null[, l, m] %in% TRUE) || any(om %in% TRUE)
+  e <- .interval_line(runs, l, m, e, B, H[, 1, 1, 1], H[, 2, 1, 1], W, any_null, alpha)
+  list(variance = V, V_one = V1, df = e$df, lower = e$lower, upper = e$upper, scale = e$scale, theta = e$theta)
+}
+## The degrees of freedom of a variance V = (V1 - N)_+ + N / R0 whose one-run part V1 has relative variance s2, of which
+## the sampling term is df_terms[["sampling_W"]] (.df_line, eq. df_haven), from the split-noise pieces .df_line stored.
+.split_noise_df <- function(V1, V, s2, tt, Nh, R0, n) {
+  s2W <- tt[["sampling_W"]]
+  s2H <- if (R0 >= 2L && Nh > 0) {
+    a <- V1 / V; bb <- (1 - 1 / R0) * Nh / V; vg <- tt[["v_g"]]
+    a^2 * (s2 - s2W) + bb^2 * tt[["v_N"]] / Nh^2 + max(a^2 * s2W + (bb^2 * (if (is.finite(vg)) vg else 0) - 2 * a * bb * tt[["c_hat"]]) / n, 0)
+  } else s2
+  max(1, 2 / s2H)
+}
+
 ## sample kurtosis with divisor n, NA with fewer than five values
 .kurt5 <- function(x) { x <- x[is.finite(x)]; if (length(x) < 5L) return(NA_real_); m <- mean(x); s2 <- mean((x - m)^2); if (s2 <= 0) NA_real_ else mean((x - m)^4) / s2^2 }
 

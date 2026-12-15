@@ -67,12 +67,15 @@ if (is.null(D)) { cat("No finished dataset yet.\n") } else {
     Dp <- D[D$part == part, ]; if (!nrow(Dp)) next
     Dg <- Dp[!(Dp$arm %in% NEW_ARMS), ]
     TB[[part]] <- list(rows = sim_rows(Dp), scenarios = sim_table_scenarios(Dg), scaling = sim_table_scaling(Dp), complexity = sim_table_complexity(Dp),
-                       new_cells = sim_rows(Dp[Dp$arm %in% NEW_ARMS, ]), wm_check = sim_table_wm_check(Dp))
+                       new_cells = sim_rows(Dp[Dp$arm %in% NEW_ARMS, ]), wm_check = sim_table_wm_check(Dp),
+                       hs_no_null = sim_table_hs(Dp, FALSE), hs_null = sim_table_hs(Dp, TRUE))
     sim_show(TB[[part]]$scenarios, paste(part, "grid: coverage by scenario class"))
     sim_show(TB[[part]]$scaling, paste(part, ": the working model's ratio against h/n (rows without null runs, >= 30 datasets)"))
     sim_show(TB[[part]]$complexity, paste(part, ": scaling variance ratio for unpenalized regression by p / m_h"))
     sim_show(TB[[part]]$new_cells[, c("row", "datasets", "coverage", "miss_low", "miss_high", "vr_median", "ivr_median", "true_var_coverage", "mark")],
              paste(part, ": cells outside the grid"))
+    sim_show(TB[[part]]$hs_no_null, paste(part, ": HS against HAVEN, lines without null runs"))
+    sim_show(TB[[part]]$hs_null, paste(part, ": HS against HAVEN, lines with null runs"))
     sim_show(TB[[part]]$wm_check, paste(part, ": working-model check (estimate more than 3 SDs from the synthetic datasets' full runs), over every line"))
     mk <- TB[[part]]$rows[TB[[part]]$rows$mark != "", c("row", "datasets", "coverage", "vr_median", "ivr_median", "wm_flag_share", "ridge_null_share", "mark"), drop = FALSE]
     if (nrow(mk)) sim_show(mk, paste(part, ": rows marked by the working-model check"))

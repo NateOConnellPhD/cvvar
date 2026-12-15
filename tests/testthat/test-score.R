@@ -99,3 +99,21 @@ test_that("depth 4 scores a line with null runs exactly as depth 2 does", {
   expect_false(is.null(s4$details$a_mae[["depth"]]$depth4))             # lines without null runs get depth 4
   expect_false(is.null(s4c$details$b_mse[["depth"]]$check$L))
 })
+
+test_that("HS is (h/n) W through HAVEN's split-noise step, degrees of freedom and interval", {
+  set.seed(12); n <- 120
+  df <- data.frame(x1 = rnorm(n), x2 = rnorm(n), x3 = rnorm(n)); df$y <- 1 + df$x1 - 0.5 * df$x2 + rnorm(n)
+  r <- haven(list(a = lm(y ~ x1 + x2, df)), df, K = 5L, R = 4L, B = 10L, RQ = 12L, metric = c("mse", "r2"), seed = 3L, keep_runs = TRUE, outcome = "y")
+  for (d in r$details) {
+    tt <- d$df_terms
+    ## the shared function gives HAVEN's own degrees of freedom back
+    expect_equal(cvvar:::.split_noise_df(d$V_one, d$V_haven, tt[["s2"]], tt, d$N_hat, d$R0, d$n), d$df, tolerance = 1e-12)
+    hs <- cvvar:::.hs_line(r$runs, d)
+    V1 <- d$W * d$h / d$n
+    expect_equal(hs$V_one, V1); expect_equal(hs$variance, max(V1 - d$N_hat, 0) + d$N_hat / d$R0); expect_equal(hs$variance, d$hs)
+    s2 <- stats::var(d$w) / (d$B * d$W^2) + tt[["sampling_W"]]                 # no synthetic-ratio or null-rate term
+    expect_equal(hs$df, cvvar:::.split_noise_df(V1, hs$variance, s2, tt, d$N_hat, d$R0, d$n))
+    expect_true(hs$lower <= d$estimate && d$estimate <= hs$upper)
+    expect_identical(hs$scale, d$scale)                                         # the scale rule does not depend on the variance
+  }
+})
