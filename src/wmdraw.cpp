@@ -27,6 +27,33 @@ inline double approx1(double v, const double* x, const double* y, int n) {
   return y[i] + (y[j] - y[i]) * ((v - x[i]) / (x[j] - x[i]));
 }
 
+// The matrix products below read their column-major operands in memory order: the loop over rows is innermost, and
+// KB columns of the product are accumulated per pass over the left operand. Each entry is still summed over j in
+// increasing order, as the loop "s = start; for (j) s += A(i, j) * w(j, k)" sums it, so the results are those of that
+// loop bit for bit; only the order in which different entries are worked on changes.
+constexpr int KB = 8;
+
+// S[, c] = sum_j A[, j] w(j, k0 + c), c < kb, for A (m x r), each sum started at +0. Terms with w(j, k) == 0 are skipped:
+// A is finite, so such a term is a signed zero, and a signed zero added to a sum that starts at +0 leaves it as it is
+// (R's reference dgemm skips them too). This halves the work for the triangular factors used here.
+template <class W> void colprod_block(const double* A, int m, int r, W w, int k0, int kb, std::vector<double>& S) {
+  S.assign((std::size_t) m * kb, 0.0);
+  for (int j = 0; j < r; ++j) {
+    const double* aj = A + (std::size_t) m * j;
+    for (int c = 0; c < kb; ++c) {
+      const double wj = w(j, k0 + c); if (wj == 0.0) continue;
+      double* s = S.data() + (std::size_t) m * c;
+      for (int i = 0; i < m; ++i) s[i] += aj[i] * wj;
+    }
+  }
+}
+
+// eta[i] = a + sum_j X(i, j) b[j], summed over j in increasing order from a (no term skipped).
+void lin_pred(const Rcpp::NumericMatrix& X, double a, const double* b, std::vector<double>& eta) {
+  const int m = X.nrow(), p = X.ncol(); const double* x = X.begin(); eta.assign(m, a);
+  for (int j = 0; j < p; ++j) { const double bj = b[j]; const double* xj = x + (std::size_t) m * j; for (int i = 0; i < m; ++i) eta[i] += xj[i] * bj; }
+}
+
 }  // namespace
 
 // R's own generator, for draws on the session's stream
@@ -41,13 +68,23 @@ template <class G> Rcpp::NumericMatrix draw_covariates_g(const Rcpp::List& xg, i
   Rcpp::NumericMatrix X(m, p);
   std::vector<int> rows(m, 0);
   if (nb > 0) for (int i = 0; i < m; ++i) rows[i] = (int) g.unif_index((double) n_obs);
-  std::vector<double> Z(m * q);
-  for (int k = 0; k < q; ++k) for (int i = 0; i < m; ++i) {
-    double s = Bm(0, k); for (int b = 0; b < nb; ++b) s += D(rows[i], b) * Bm(1 + b, k); Z[i + m * k] = s;
+  // the latent mean: Z = cbind(1, D[rows, ]) %*% B
+  std::vector<double> Dr((std::size_t) m * nb);
+  for (int b = 0; b < nb; ++b) for (int i = 0; i < m; ++i) Dr[i + (std::size_t) m * b] = D(rows[i], b);
+  std::vector<double> Z((std::size_t) m * q);
+  for (int k = 0; k < q; ++k) {
+    double* zk = Z.data() + (std::size_t) m * k; const double b0 = Bm(0, k); for (int i = 0; i < m; ++i) zk[i] = b0;
+    for (int b = 0; b < nb; ++b) { const double w = Bm(1 + b, k); const double* db = Dr.data() + (std::size_t) m * b; for (int i = 0; i < m; ++i) zk[i] += db[i] * w; }
   }
-  std::vector<double> E(m * q); for (int t = 0; t < m * q; ++t) E[t] = g.norm_rand();
-  for (int k = 0; k < q; ++k) for (int i = 0; i < m; ++i) { double s = 0; for (int j = 0; j < q; ++j) s += E[i + m * j] * Cs(j, k); Z[i + m * k] += s; }
-  for (int b = 0; b < (int) bin_idx.size(); ++b) for (int i = 0; i < m; ++i) X(i, bin_idx[b] - 1) = D(rows[i], b);
+  // plus E %*% chol(Sigma), E filled by column
+  std::vector<double> E((std::size_t) m * q); for (std::size_t t = 0; t < E.size(); ++t) E[t] = g.norm_rand();
+  std::vector<double> S;
+  for (int k0 = 0; k0 < q; k0 += KB) {
+    const int kb = std::min(KB, q - k0);
+    colprod_block(E.data(), m, q, [&](int j, int k) { return Cs(j, k); }, k0, kb, S);
+    for (int c = 0; c < kb; ++c) { double* zk = Z.data() + (std::size_t) m * (k0 + c); const double* sc = S.data() + (std::size_t) m * c; for (int i = 0; i < m; ++i) zk[i] += sc[i]; }
+  }
+  for (int b = 0; b < (int) bin_idx.size(); ++b) for (int i = 0; i < m; ++i) X(i, bin_idx[b] - 1) = Dr[i + (std::size_t) m * b];
   for (int k = 0; k < (int) cont_idx.size(); ++k) {
     Rcpp::List mp = maps[k]; Rcpp::NumericVector mz = mp["z"], mx = mp["x"];
     for (int i = 0; i < m; ++i) X(i, cont_idx[k] - 1) = approx1(Z[i + m * k], mz.begin(), mx.begin(), mz.size());
@@ -68,15 +105,19 @@ Rcpp::NumericMatrix xgen_draw_cpp(const Rcpp::List& xg, int m) { Rcpp::RNGScope 
 template <class G> Rcpp::List wm_draw_g(const Rcpp::List& fw, int m, const Rcpp::NumericMatrix& Esm, const Rcpp::NumericVector& e0,
                                          int min_cases, int max_tries, G& g) {
   const Rcpp::List xg = fw["xgen"];
-  const int p = Rcpp::as<int>(xg["p"]);
   Rcpp::NumericMatrix X = draw_covariates_g(xg, m, g);
   // smoothing step on the continuous columns
   if (fw.containsElementNamed("smooth") && !Rf_isNull(fw["smooth"]) && Esm.nrow() == m) {
     Rcpp::List sm = fw["smooth"]; Rcpp::NumericVector xbar = sm["xbar"]; Rcpp::NumericMatrix L = sm["L"]; Rcpp::IntegerVector ci = sm["cont_idx"];
     double b = Rcpp::as<double>(sm["b"]), sc = std::sqrt(1.0 + b * b); const int qq = ci.size();
-    for (int k = 0; k < qq; ++k) for (int i = 0; i < m; ++i) {
-      double s = 0; for (int j = 0; j < qq; ++j) s += Esm(i, j) * L(k, j);
-      double& v = X(i, ci[k] - 1); v = (v - xbar[k] + b * s) / sc + xbar[k];
+    std::vector<double> S;                         // Esm %*% t(L), KB columns at a time
+    for (int k0 = 0; k0 < qq; k0 += KB) {
+      const int kb = std::min(KB, qq - k0);
+      colprod_block(Esm.begin(), m, qq, [&](int j, int k) { return L(k, j); }, k0, kb, S);
+      for (int c = 0; c < kb; ++c) {
+        const int k = k0 + c; const double* s = S.data() + (std::size_t) m * c;
+        for (int i = 0; i < m; ++i) { double& v = X(i, ci[k] - 1); v = (v - xbar[k] + b * s[i]) / sc + xbar[k]; }
+      }
     }
   }
   // outcome
@@ -86,11 +127,13 @@ template <class G> Rcpp::List wm_draw_g(const Rcpp::List& fw, int m, const Rcpp:
   if (kind == "count") {          // negative binomial with mean exp(a + x'b) and dispersion phi; Poisson at phi = 0
     const Rcpp::List cw = fw["count"]; double a = cw["a"], phi = cw["phi"]; Rcpp::NumericVector b = cw["b"];
     Rcpp::NumericVector yy(m);
-    for (int i = 0; i < m; ++i) { double s = a; for (int j = 0; j < p; ++j) s += X(i, j) * b[j]; double mu = std::exp(s); yy[i] = phi > 0 ? rrng::rnbinom_mu(g, 1.0 / phi, mu) : rrng::rpois(g, mu); }
+    std::vector<double> eta; lin_pred(X, a, b.begin(), eta);
+    for (int i = 0; i < m; ++i) { double mu = std::exp(eta[i]); yy[i] = phi > 0 ? rrng::rnbinom_mu(g, 1.0 / phi, mu) : rrng::rpois(g, mu); }
     y = yy;
   } else if (binary) {
     Rcpp::NumericVector th = fw["theta"]; std::vector<double> pr(m);
-    for (int i = 0; i < m; ++i) { double s = th[0]; for (int j = 0; j < p; ++j) s += X(i, j) * th[1 + j]; pr[i] = R::plogis(s, 0.0, 1.0, 1, 0); }
+    std::vector<double> eta; lin_pred(X, th[0], th.begin() + 1, eta);
+    for (int i = 0; i < m; ++i) pr[i] = R::plogis(eta[i], 0.0, 1.0, 1, 0);
     for (int t = 0; t < max_tries; ++t) {
       Rcpp::IntegerVector yy(m); int s = 0;
       for (int i = 0; i < m; ++i) { yy[i] = g.unif_rand() < pr[i] ? 1 : 0; s += yy[i]; }
@@ -101,17 +144,20 @@ template <class G> Rcpp::List wm_draw_g(const Rcpp::List& fw, int m, const Rcpp:
     const Rcpp::List rg = fw["ridge"]; double b0 = rg["beta0"], sig = rg["sigma"]; Rcpp::NumericVector be = rg["beta"];
     Rcpp::NumericVector yy(m);
     if (type == "ridge") {
-      for (int i = 0; i < m; ++i) { double s = b0; for (int j = 0; j < p; ++j) s += X(i, j) * be[j]; yy[i] = s; }
+      std::vector<double> eta; lin_pred(X, b0, be.begin(), eta);
+      for (int i = 0; i < m; ++i) yy[i] = eta[i];
       for (int i = 0; i < m; ++i) yy[i] += sig * g.norm_rand();
     } else {
       const Rcpp::List vf = fw["varfun"]; double c2 = vf["c2"], vb0 = vf["beta0"]; Rcpp::NumericVector vb = vf["beta"];
       Rcpp::NumericVector u = fw["u"]; std::vector<double> s(m); double mx = R_NegInf;
-      for (int i = 0; i < m; ++i) { double t = vb0; for (int j = 0; j < p; ++j) t += X(i, j) * vb[j]; s[i] = std::sqrt(c2 * std::exp(t)); if (s[i] > mx) mx = s[i]; }
+      std::vector<double> eta; lin_pred(X, vb0, vb.begin(), eta);
+      for (int i = 0; i < m; ++i) { s[i] = std::sqrt(c2 * std::exp(eta[i])); if (s[i] > mx) mx = s[i]; }
       smax = mx / sig;
       std::vector<double> uu(m); for (int i = 0; i < m; ++i) uu[i] = u[(int) g.unif_index((double) u.size())];
       bool smooth = fw.containsElementNamed("smooth") && !Rf_isNull(fw["smooth"]) && e0.size() == m;
       if (smooth) { Rcpp::List sm = fw["smooth"]; double b = Rcpp::as<double>(sm["b"]); for (int i = 0; i < m; ++i) uu[i] = (uu[i] + b * e0[i]) / std::sqrt(1 + b * b); }
-      for (int i = 0; i < m; ++i) { double t = b0; for (int j = 0; j < p; ++j) t += X(i, j) * be[j]; yy[i] = t + s[i] * uu[i]; }
+      lin_pred(X, b0, be.begin(), eta);
+      for (int i = 0; i < m; ++i) yy[i] = eta[i] + s[i] * uu[i];
     }
     if (kind == "positive") for (int i = 0; i < m; ++i) yy[i] = std::exp(yy[i]);   // the working model of log y
     y = yy;
