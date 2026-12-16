@@ -27,7 +27,10 @@ sim_cell_models <- function(cell, models = cell$models) {
 ## N_n: over M_noise further datasets, half the squared difference of two runs with independent partitions.
 ## Product population: V_n and V_h from Mx covariate samples with Ry outcome vectors each (nested truth).
 sim_truth_tasks <- function(cell) {
-  batches <- function(what, M) { st <- seq.int(1L, M, by = SIM_TRUTH_BATCH); lapply(st, function(a) list(type = "truth", key = cell$key, what = what, first = a, last = min(a + SIM_TRUTH_BATCH - 1L, M))) }
+  ## 25 replicates a task; 40 tasks per quantity when there are 10,000 or more (the depth study), since a replicate there
+  ## takes milliseconds. Each replicate has its own seed, so the batches do not change the truth.
+  batches <- function(what, M) { bs <- if (M >= 10000L) as.integer(ceiling(M / 40)) else SIM_TRUTH_BATCH; st <- seq.int(1L, M, by = bs)
+    lapply(st, function(a) list(type = "truth", key = cell$key, what = what, first = a, last = min(a + bs - 1L, M))) }
   extra <- unlist(lapply(cell$truth_sizes, function(N) batches(paste0("Vsize", N), cell$Mtruth)), recursive = FALSE)     # lower layers (depth)
   if (cell$truth_kind == "nested") c(batches("nested_n", cell$Mx), batches("nested_h", cell$Mx), if (cell$K < cell$n) batches("noise", cell$M_noise), extra)
   else c(batches("Vn", cell$Mtruth), batches("Vh", cell$Mtruth), if (cell$K < cell$n) batches("noise", cell$M_noise), extra)

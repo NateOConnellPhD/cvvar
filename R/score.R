@@ -26,6 +26,9 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
   if (!inherits(runs, "haven_runs")) stop("`runs` must come from haven_runs().", call. = FALSE)
   B <- if (is.null(B)) runs$B else min(as.integer(B), runs$sweeps[[1]]$sweeps)
   RQ <- if (is.null(RQ)) runs$RQ else min(as.integer(RQ), runs$RQ)
+  ## the half-sample permutations are not stored with the runs (B x n integers, most of a stored run at large B);
+  ## they are drawn again from the seed, the same draws haven_runs() made
+  if (is.null(runs$perms)) runs$perms <- list(.rrng_perms(task_seed(runs$seed, "split_perm"), runs$n, runs$B))
   det <- list()
   for (l in runs$models) for (m in runs$metrics) {
     d <- .score_line(runs, l, m, B, RQ, alpha)

@@ -140,7 +140,6 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, B 
               R = R, B = B, RQ = RQ, layers = lay, seed = seed, model_seed = model_seed, wm = wm$name, keep_first = keep_first,
               n_coef = lapply(models, function(m) if (is.null(m$n_coef)) NA_real_ else m$n_coef(ctx$xs[[m$name]])),
               full = merged$full, sweeps = merged$sweeps,
-              perms = perms,
               working_model = fw[setdiff(names(fw), "wm")],
               synthetic = merged$synthetic,
               seconds = c(setup = t1 - t_start, observed_and_working_model = t2 - t1, synthetic = t3 - t2, total = t3 - t_start,
