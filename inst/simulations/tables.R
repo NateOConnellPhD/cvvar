@@ -18,15 +18,19 @@ SIM_Z <- stats::qnorm(0.975)
 SIM_WM_Z <- 3
 SIM_NOTE <- "\u2020 at a selection threshold; working model at the null"
 
-## One line per dataset, model and metric.
-sim_collect <- function(dir) {
+## One line per dataset, model and metric. With rescore = TRUE every dataset is scored again from its stored runs with the
+## installed cvvar (haven_score() at the dataset's B and R_Q), instead of read from the lines stored when it ran; on
+## `workers` forked copies of this R session where the system has them (Mac, Linux), else in this session.
+sim_collect <- function(dir, rescore = FALSE, workers = 1L) {
   fs <- list.files(file.path(dir, "datasets"), pattern = "\\.rds$", full.names = TRUE)
   if (!length(fs)) return(NULL)
-  truth <- list()
-  out <- lapply(fs, function(f) {
+  truth <- new.env()
+  one_file <- function(f) {
     x <- readRDS(f); key <- x$key
-    if (is.null(truth[[key]])) { tf <- sim_truth_file(dir, key); truth[[key]] <<- if (file.exists(tf)) readRDS(tf) else NA }
+    if (is.null(truth[[key]])) { tf <- sim_truth_file(dir, key); assign(key, if (file.exists(tf)) readRDS(tf) else NA, envir = truth) }
     tr <- truth[[key]]; L <- x$haven$lines; det <- x$haven$details
+    if (rescore) { rr <- x$haven$runs; sc <- suppressWarnings(cvvar::haven_score(rr, B = if (is.null(x$haven$B)) rr$B else x$haven$B, RQ = if (is.null(x$haven$RQ)) rr$RQ else x$haven$RQ))
+      L <- sc$lines; det <- sc$details }
     ## the working-model check (haven()'s wm_z), recomputed from the stored runs for files made before it existed
     rr <- x$haven$runs; RQ <- if (is.null(x$haven$RQ)) dim(rr$synthetic$full_est)[1] else x$haven$RQ
     wz <- if (!is.null(L$wm_z)) L$wm_z else vapply(seq_len(nrow(L)), function(i) cvvar:::.wm_check(L$estimate[i], rr$synthetic$full_est[seq_len(RQ), L$model[i], L$metric[i]])$z, 0)
@@ -35,7 +39,8 @@ sim_collect <- function(dir) {
       any(r$full$null[, l, m] %in% TRUE) || any(r$sweeps[[1]]$null[, , l, m] %in% TRUE) }, TRUE)
     d <- data.frame(key = key, arm = x$cell$arm, part = x$cell$part, n = x$cell$n, h = x$haven$runs$h, index = x$index, model = L$model, metric = L$metric,
                     row = paste(key, L$model, L$metric), estimate = L$estimate, V = L$variance, lower = L$lower, upper = L$upper, df = L$df,
-                    regimes = L$regimes, exists = L$exists, null_runs = nulls, kappa = L$kappa, coef_ratio = L$coef_ratio,
+                    regimes = L$regimes, exists = L$exists, withheld = if (is.null(L$withheld)) FALSE else L$withheld,
+                    reason = if (is.null(L$reason)) "" else L$reason, null_runs = nulls, kappa = L$kappa, coef_ratio = L$coef_ratio,
                     hs = vapply(det, function(z) if (is.null(z$hs)) NA_real_ else z$hs, 0), minutes = x$minutes,
                     template = L$model %in% x$full_data_fit_failed, wm_z = wz, ridge_null = identical(edge, "null"), stringsAsFactors = FALSE)
     hsl <- lapply(det, function(z) cvvar:::.hs_line(x$haven$runs, z))
@@ -47,7 +52,11 @@ sim_collect <- function(dir) {
       d$truth_V <- tr$V_nR0[ij]; d$target <- tr$target[ij]; d$kappa_P <- tr$kappa_P[ij]
     } else d$truth_V <- d$target <- d$kappa_P <- NA_real_
     d
-  })
+  }
+  out <- if (workers > 1L && .Platform$OS.type == "unix") {
+    options(future.fork.enable = TRUE); old <- future::plan(future::multicore, workers = workers); on.exit(future::plan(old), add = TRUE)
+    future.apply::future_lapply(fs, one_file, future.seed = NULL, future.chunk.size = 20L)
+  } else lapply(fs, one_file)
   do.call(rbind, out)
 }
 
@@ -56,6 +65,7 @@ sim_chance <- function(d) stats::pbinom(ceiling(0.9 * d) - 1, d, 0.95)
 
 ## Per row: coverage, miss rates, variance ratios.
 sim_rows <- function(D, min_datasets = 1L) {
+  wh <- if (is.null(D$withheld)) integer(0) else tapply(D$withheld %in% TRUE, D$row, sum)      # datasets withheld per row
   D <- D[D$exists & is.finite(D$truth_V) & D$truth_V > 0, , drop = FALSE]
   sp <- split(D, D$row)
   one <- function(x) {
@@ -74,8 +84,9 @@ sim_rows <- function(D, min_datasets = 1L) {
                chance = sim_chance(nrow(x)), wm_flag_share = mean(is.finite(x$wm_z) & abs(x$wm_z) > SIM_WM_Z), ridge_null_share = mean(x$ridge_null),
                mark = if (any(is.finite(x$wm_z) & abs(x$wm_z) > SIM_WM_Z & x$ridge_null)) "\u2020" else "", stringsAsFactors = FALSE)
   }
-  if (!length(sp)) return(one(D)[0, , drop = FALSE])                     # no line: a table of no rows, with every column
+  if (!length(sp)) { z <- one(D)[0, , drop = FALSE]; z$withheld <- integer(0); return(z) }   # no line: a table of no rows, with every column
   R <- do.call(rbind, lapply(sp, one))
+  R$withheld <- if (length(wh)) as.integer(wh[R$row]) else 0L; R$withheld[is.na(R$withheld)] <- 0L
   R[R$datasets >= min_datasets, , drop = FALSE]
 }
 

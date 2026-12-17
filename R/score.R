@@ -43,7 +43,7 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
 
 ## One row per line: the column, and the field of the line's details it holds.
 .LINE_COLS <- c(model = "model", metric = "metric", estimate = "estimate", variance = "V_haven", lower = "lower", upper = "upper",
-                df = "df", scale = "scale", theta = "theta", regimes = "regimes", exists = "exists", reason = "reason",
+                df = "df", scale = "scale", theta = "theta", regimes = "regimes", exists = "exists", withheld = "withheld", reason = "reason",
                 W = "W", kappa = "kappa_hat", V_one = "V_one", split_noise = "N_hat", R = "R0", coef_ratio = "coef_ratio", wm_z = "wm_z")
 .lines_frame <- function(det) {
   cols <- lapply(.LINE_COLS, function(f) unlist(lapply(det, function(d) unname(d[[f]])), use.names = FALSE))
@@ -85,18 +85,18 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
   H <- sw$est[b, , l, m, drop = FALSE]; om <- sw$null[b, , l, m, drop = FALSE]; s2h <- sw$s2[b, , l, m, drop = FALSE]
   useC <- !is.null(sw$contrib) && B <= dim(sw$contrib)[1]
   sc <- .metric_scale(m, runs)
-  .score_line_cpp(base, runs$full$est[, l, m], runs$full$null[, l, m], as.numeric(runs$n_coef[[l]]), des$type == "loo",
+  .withhold_line(.score_line_cpp(base, runs$full$est[, l, m], runs$full$null[, l, m], as.numeric(runs$n_coef[[l]]), des$type == "loo",
                   as.integer(if (is.null(des$K)) 0L else des$K), H[, 1, 1, 1], H[, 2, 1, 1], om[, 1, 1, 1], om[, 2, 1, 1],
                   s2h[, 1, 1, 1], s2h[, 2, 1, 1], sy$full_est[idx, l, m], sy$half_est[idx, 1, l, m], sy$half_est[idx, 2, l, m],
                   sy$full_null[idx, l, m], sy$half_null[idx, 1, l, m], sy$half_null[idx, 2, l, m],
                   if (useC) as.numeric(sw$contrib[b, , , l, m, drop = FALSE]) else NULL, if (useC) runs$perms[[1]] else NULL,
                   if (useC) integer(0) else sw$obs_count[, l, m], if (useC) numeric(0) else sw$obs_sum[, l, m],
-                  as.numeric(runs$full$contrib[, , l, m, drop = FALSE]), sc[[1]], sc[[2]], .metric_range(m, runs), alpha)
+                  as.numeric(runs$full$contrib[, , l, m, drop = FALSE]), sc[[1]], sc[[2]], .metric_range(m, runs), alpha))
 }
 ## the R code of .score_line(), kept for checking
 .score_line_r <- function(runs, l, m, B, RQ, alpha) {
   n <- runs$n; h <- runs$h; R0 <- runs$R; des <- runs$design
-  d <- list(model = l, metric = m, n = n, h = h, R0 = R0, B = B, RQ = RQ, exists = FALSE, reason = "", regimes = NA_character_,
+  d <- list(model = l, metric = m, n = n, h = h, R0 = R0, B = B, RQ = RQ, exists = FALSE, withheld = FALSE, reason = "", regimes = NA_character_,
             estimate = NA_real_, V_haven = NA_real_, V_one = NA_real_, lower = NA_real_, upper = NA_real_, df = NA_real_, scale = NA_character_,
             theta = NA_real_, W = NA_real_, kappa_hat = NA_real_, N_hat = NA_real_, coef_ratio = NA_real_)
   fail <- function(why) { d$reason <- why; d }
@@ -149,8 +149,31 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
   ## interval (6.4, 6.5)
   any_null <- any(fnull %in% TRUE) || any(c(o1, o2) %in% TRUE)
   d <- .interval_line_r(runs, l, m, d, B, H1, H2, W, any_null, alpha)
+  .withhold_line(d)
+}
+
+## A line whose variance needs a regime with too few runs in the working model is withheld; a line whose variance is
+## still undefined (NaN) is a computational failure. Both keep the estimate and their details; neither has a variance,
+## interval or degrees of freedom. The withheld one keeps df_terms, so HS can still be scored.
+.withhold_line <- function(d) {
+  if (is.null(d$withheld)) d$withheld <- FALSE
+  if (!isTRUE(d$exists)) return(d)
+  wh <- isTRUE(d$two_regime$applies) && isTRUE(d$two_regime$insufficient)
+  bad <- !wh && (is.na(d$V_haven) || is.na(d$lower) || is.na(d$upper) || is.na(d$df))
+  if (!wh && !bad) return(d)
+  d[c("V_haven", "lower", "upper", "df")] <- list(NA_real_, NA_real_, NA_real_, NA_real_)
+  d$exists <- FALSE; d$withheld <- wh; d$reason <- if (wh) .WITHHELD_REASON else .FAILED_REASON
   d
 }
+
+## A regime's ratio kappa_j divides by the variance of the working model's half-sample runs of that regime. From M runs
+## that variance is a chi-square with M - 1 degrees of freedom over M - 1 (normal runs), whose reciprocal has a finite
+## variance only when M - 1 > 4. A line whose variance needs a regime with fewer than .MIN_REGIME_RUNS such runs is
+## withheld: the estimate is reported, its variance, interval and degrees of freedom are not.
+.MIN_REGIME_RUNS <- 6L
+.WITHHELD_REASON <- paste0("Insufficient information to estimate the variance reliably: a regime that contributes to the full-sample variance ",
+                           "has fewer than 6 half-sample runs in the working model's synthetic datasets, too few to estimate its ratio")
+.FAILED_REASON <- "undefined: a regime's variance is not identified and its ratio is 0/0 (computational failure)"
 
 ## The two-regime variance (5.2) with the step of Section 5a.
 .two_regime <- function(runs, l, m, B, RQ, H1, H2, o1, o2, w, ok) {
@@ -181,9 +204,21 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
   gQn <- mean(Rs[!fn]) - mean(Rs[fn]); gQh <- mean(hs[!hn]) - mean(hs[hn])
   lQn <- mean(fn); lQh <- mean(hn); sQ <- stats::qnorm(lQn) - stats::qnorm(lQh)
   st <- .null_rate_step(p01, p11, sQ, split_two_fitted = p00 > 0)
+  ## a regime whose observed variance is identified and zero, and whose runs in the working model have no variance at
+  ## either size, contributes nothing (its ratio would be 0/0)
+  syn_var <- c(n0 = stats::var(Rs[!fn]), n1 = stats::var(Rs[fn]), h0 = stats::var(hs[!hn]), h1 = stats::var(hs[hn]))
+  z0 <- isTRUE(p00 > 0) && isTRUE(V0 == 0) && isTRUE(syn_var[["n0"]] == 0) && isTRUE(syn_var[["h0"]] == 0)
+  z1 <- isTRUE(p11 > 0) && isTRUE(V1 == 0) && isTRUE(syn_var[["n1"]] == 0) && isTRUE(syn_var[["h1"]] == 0)
+  ## the regimes the variance needs, and whether each has enough half-sample runs in the working model
+  need <- c(fitted = (1 - st$lambda_n) > 0, null = st$lambda_n > 0)
+  short <- need & !c(fitted = z0, null = z1) & c(fitted = cnt[["half_fit"]], null = cnt[["half_null"]]) < .MIN_REGIME_RUNS
+  out$regime_counts <- c(B_00 = round(p00 * B), B_11 = round(p11 * B), B_01 = round(p01 * B), M_h0 = cnt[["half_fit"]], M_h1 = cnt[["half_null"]],
+                         M_n0 = cnt[["full_fit"]], M_n1 = cnt[["full_null"]])
+  out$synthetic_regime_variance <- syn_var; out$structurally_zero <- c(fitted = z0, null = z1); out$short_regimes <- short
+  out$insufficient <- any(short)
   Vfun <- function(v0, v1, g2) {                                  # the variance at n for pieces at h
     gn <- sg * sqrt(max(g2, 0)) + gQn - gQh
-    A <- c(k0[1] * v0, k1[1] * v1, gn^2)
+    A <- c(if (z0) 0 else k0[1] * v0, if (z1) 0 else k1[1] * v1, gn^2)
     list(V = (1 - st$lambda_n) * A[1] + st$lambda_n * A[2] + st$w_n * A[3], A = A, gamma_n = gn)
   }
   ## pieces identified only through their sum: largest value over the identified set
@@ -261,7 +296,7 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
 ## the synthetic-ratio and null-rate terms, which HS does not use; a line with null runs is still (h / n) W. From a line
 ## HAVEN scored (`d`, one element of `details`) and the runs it was scored from. NULL for a line HAVEN could not score.
 .hs_line <- function(runs, d, alpha = 0.05) {
-  if (!isTRUE(d$exists) || is.null(d$df_terms)) return(NULL)
+  if (is.null(d$df_terms) || !(isTRUE(d$exists) || isTRUE(d$withheld) || identical(d$reason, .FAILED_REASON))) return(NULL)
   l <- d$model; m <- d$metric; n <- d$n; R0 <- d$R0; B <- d$B; W <- d$W; Nh <- d$N_hat; tt <- d$df_terms
   V1 <- W * d$h / n; V <- max(V1 - Nh, 0) + Nh / R0
   s2 <- stats::var(d$w) / (B * W^2) + tt[["sampling_W"]]
@@ -344,7 +379,7 @@ print.haven_score <- function(x, ...) {
   L <- x$lines
   for (i in seq_len(nrow(L))) {
     r <- L[i, ]
-    if (!r$exists) { cat(sprintf("%s, %s: no interval (%s)\n", r$model, r$metric, r$reason)); next }
+    if (!r$exists) { cat(sprintf("%s, %s: %sno interval (%s)\n", r$model, r$metric, if (isTRUE(r$withheld)) sprintf("%.5g, ", r$estimate) else "", r$reason)); next }
     cat(sprintf("%s, %s: %.5g, SE %.4g, %g%% interval [%.5g, %.5g], df %.1f, %s regime%s, scale %s\n", r$model, r$metric, r$estimate, sqrt(r$variance),
                 100 * (1 - x$alpha), r$lower, r$upper, r$df, r$regimes, if (r$regimes == "two") "s" else "", r$scale))
   }

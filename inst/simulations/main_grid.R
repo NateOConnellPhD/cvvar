@@ -27,7 +27,8 @@ NEW_ARMS     <- c("pm", "loo", "hdlarge", "hdlarge2k")
 B            <- 50L
 RQ           <- 100L
 WORKERS      <- max(1L, parallel::detectCores() - 1L)
-RUN          <- TRUE                      # FALSE: only compile the tables from what is stored
+RUN          <- getOption("cvvar.sim_run", TRUE)        # FALSE: only compile the tables from what is stored
+RESCORE      <- getOption("cvvar.sim_rescore", FALSE)   # TRUE: the tables score every dataset again with the installed cvvar
 
 suppressPackageStartupMessages({ library(cvvar); library(future) })
 for (f in c("populations.R", "models.R", "jobs.R", "tables.R")) source(system.file("simulations", f, package = "cvvar"))
@@ -60,7 +61,7 @@ if (RUN) {
 }
 
 ## tables, from what is stored
-D <- sim_collect(OUT_DIR)
+D <- sim_collect(OUT_DIR, rescore = RESCORE, workers = if (RESCORE) WORKERS else 1L)
 if (is.null(D)) { cat("No finished dataset yet.\n") } else {
   TB <- list()
   for (part in PARTS) {

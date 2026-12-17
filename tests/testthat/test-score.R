@@ -117,3 +117,16 @@ test_that("HS is (h/n) W through HAVEN's split-noise step, degrees of freedom an
     expect_identical(hs$scale, d$scale)                                         # the scale rule does not depend on the variance
   }
 })
+
+test_that("a line whose variance needs a regime with too few synthetic half runs is withheld, and an undefined one fails", {
+  base <- list(exists = TRUE, withheld = FALSE, reason = "", estimate = 0.4, V_haven = 0.2, lower = 0.1, upper = 0.7, df = 5, df_terms = c(a = 1),
+               two_regime = list(applies = TRUE, insufficient = TRUE))
+  w <- cvvar:::.withhold_line(base)
+  expect_false(w$exists); expect_true(w$withheld); expect_equal(w$estimate, 0.4)
+  expect_true(all(is.na(unlist(w[c("V_haven", "lower", "upper", "df")])))); expect_identical(w$reason, cvvar:::.WITHHELD_REASON)
+  ok <- cvvar:::.withhold_line(utils::modifyList(base, list(two_regime = list(applies = TRUE, insufficient = FALSE))))
+  expect_true(ok$exists); expect_false(ok$withheld); expect_equal(ok$V_haven, 0.2)
+  bad <- cvvar:::.withhold_line(utils::modifyList(base, list(V_haven = NaN, two_regime = list(applies = TRUE, insufficient = FALSE))))
+  expect_false(bad$exists); expect_false(bad$withheld); expect_identical(bad$reason, cvvar:::.FAILED_REASON)
+  expect_identical(cvvar:::.MIN_REGIME_RUNS, 6L)
+})

@@ -140,6 +140,9 @@ inline SEXP vec(const Vec& x) { return Rcpp::wrap(x); }
 std::vector<int> lgl_of(const Rcpp::LogicalVector& x) { return std::vector<int>(x.begin(), x.end()); }
 bool any_true(const std::vector<int>& x) { for (int v : x) if (v == 1) return true; return false; }   // any(x %in% TRUE)
 
+// R/score.R's .MIN_REGIME_RUNS
+const int MIN_REGIME_RUNS = 6;
+
 // .two_regime()
 Rcpp::List two_regime(const Vec& H1, const Vec& H2, const std::vector<int>& o1, const std::vector<int>& o2, const Vec& w,
                       const Vec& Rs, const Vec& S1, const Vec& S2, const std::vector<int>& fn, const std::vector<int>& hn1,
@@ -185,10 +188,27 @@ Rcpp::List two_regime(const Vec& H1, const Vec& H2, const std::vector<int>& o1, 
   const double lQn = lmean(fn), lQh = lmean(hn), sQ = R::qnorm(lQn, 0.0, 1.0, 1, 0) - R::qnorm(lQh, 0.0, 1.0, 1, 0);
   Rcpp::List st = null_rate_step(p01, p11, sQ, p00 > 0);
   const double lam_n = Rcpp::as<double>(st["lambda_n"]), w_n = Rcpp::as<double>(st["w_n"]);
+  // a regime whose observed variance is identified and zero, and whose runs in the working model have no variance at
+  // either size, contributes nothing (its ratio would be 0/0)
+  const double vn0 = rvar(Rf), vn1 = rvar(Rn), vh0 = rvar(hf), vh1 = rvar(hnv);
+  const bool z0 = p00 > 0 && V0 == 0 && vn0 == 0 && vh0 == 0, z1 = p11 > 0 && V1 == 0 && vn1 == 0 && vh1 == 0;
+  // the regimes the variance needs, and whether each has enough half-sample runs in the working model (R/score.R)
+  const bool need0 = (1 - lam_n) > 0, need1 = lam_n > 0;
+  const int Mh0 = (int) (2 * nq) - hnull, Mh1 = hnull, Mn0 = (int) nq - fnull, Mn1 = fnull;        // the synthetic_counts above
+  const bool short0 = need0 && !z0 && Mh0 < MIN_REGIME_RUNS, short1 = need1 && !z1 && Mh1 < MIN_REGIME_RUNS;
+  const double nB = (double) B;
+  Rcpp::NumericVector rc = Rcpp::NumericVector::create(Rcpp::Named("B_00") = R::fround(p00 * nB, 0), Rcpp::Named("B_11") = R::fround(p11 * nB, 0),
+      Rcpp::Named("B_01") = R::fround(p01 * nB, 0), Rcpp::Named("M_h0") = (double) Mh0, Rcpp::Named("M_h1") = (double) Mh1,
+      Rcpp::Named("M_n0") = (double) Mn0, Rcpp::Named("M_n1") = (double) Mn1);
+  Rcpp::NumericVector sv = Rcpp::NumericVector::create(Rcpp::Named("n0") = vn0, Rcpp::Named("n1") = vn1, Rcpp::Named("h0") = vh0, Rcpp::Named("h1") = vh1);
+  Rcpp::LogicalVector szv = Rcpp::LogicalVector::create(Rcpp::Named("fitted") = z0, Rcpp::Named("null") = z1);
+  Rcpp::LogicalVector shv = Rcpp::LogicalVector::create(Rcpp::Named("fitted") = short0, Rcpp::Named("null") = short1);
+  out.set("regime_counts", rc); out.set("synthetic_regime_variance", sv); out.set("structurally_zero", szv); out.set("short_regimes", shv);
+  out.set("insufficient", lgl(short0 || short1));
   struct VF { double V; double A[3]; double gn; };
   auto Vfun = [&](double v0, double v1, double g2) {
     VF r; r.gn = sg * std::sqrt(rmax2(g2, 0)) + gQn - gQh;
-    r.A[0] = k0[0] * v0; r.A[1] = k1[0] * v1; r.A[2] = r.gn * r.gn;
+    r.A[0] = z0 ? 0 : k0[0] * v0; r.A[1] = z1 ? 0 : k1[0] * v1; r.A[2] = r.gn * r.gn;
     r.V = (1 - lam_n) * r.A[0] + lam_n * r.A[1] + w_n * r.A[2]; return r;
   };
   // .argmax_split(): the largest value over [0, T] of a function with at most one interior stationary point
@@ -289,7 +309,7 @@ Rcpp::List score_line_cpp(const Rcpp::List& base, const Rcpp::NumericVector& fe_
   OList d;
   const char* first[] = {"model", "metric", "n", "h", "R0", "B", "RQ"};
   for (const char* f : first) d.set(f, base[f]);
-  d.set("exists", lgl(false)); d.set("reason", str("")); d.set("regimes", Rcpp::CharacterVector::create(NA_STRING));
+  d.set("exists", lgl(false)); d.set("withheld", lgl(false)); d.set("reason", str("")); d.set("regimes", Rcpp::CharacterVector::create(NA_STRING));
   for (const char* f : {"estimate", "V_haven", "V_one", "lower", "upper", "df"}) d.set(f, dbl(NA_REAL));
   d.set("scale", Rcpp::CharacterVector::create(NA_STRING));
   for (const char* f : {"theta", "W", "kappa_hat", "N_hat", "coef_ratio"}) d.set(f, dbl(NA_REAL));
