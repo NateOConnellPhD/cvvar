@@ -187,9 +187,8 @@ sim_run_dataset <- function(cell, index, dir, B = 100L, RQ = 50L, layers = NULL,
   })
   for (g in names(groups)) {
     groups[[g]]$haven$runs$working_model$xgen$X <- NULL; groups[[g]]$haven$runs$working_model$xgen$D <- NULL   # regenerated from the dataset's seed
-    ## a direct group's contributions averaged over all its runs, sweep by sweep, are not stored (a quarter of the
-    ## file): their per-observation sums over the sweeps are, and so is each half's s2, which is all the scorer uses
-    if (groups[[g]]$aux_runs > 2L) groups[[g]]$haven$runs$sweeps[[1]][["contrib"]] <- NULL
+    ## a direct group's contributions averaged over all its runs are kept sweep by sweep (sweeps[[1]][["contrib"]]):
+    ## an interval's sampling term computed from the observations' contributions needs them for the direct estimate
   }
   pkg <- utils::packageDescription("cvvar")
   rg <- if (requireNamespace("ranger", quietly = TRUE)) utils::packageDescription("ranger") else list(Version = NA_character_)
@@ -206,11 +205,32 @@ sim_run_dataset <- function(cell, index, dir, B = 100L, RQ = 50L, layers = NULL,
 sim_put <- function(obj, f) { dir.create(dirname(f), showWarnings = FALSE, recursive = TRUE); tmp <- paste0(f, ".tmp", Sys.getpid()); saveRDS(obj, tmp); file.rename(tmp, f) }
 
 ## Workers: forked copies of this R session on Mac and Linux (inside RStudio too), separate R sessions on Windows.
-## The drivers return to plan(sequential) when the queue is done.
+## sim_plan() first shuts down any workers an earlier run left in this R session, then loads the packages the
+## models use, once, so that the forked copies do not load them in every task. sim_stop_workers() returns to
+## plan(sequential) and ends every forked worker that is still running (one in the middle of a task when the run
+## was stopped). The drivers call it when the queue is done and when the run is stopped or fails.
 sim_plan <- function(workers) {
+  sim_stop_workers()
+  for (p in c("ranger", "rangerfast", "glmnet", "rpart", "Matrix")) suppressMessages(requireNamespace(p, quietly = TRUE))
   if (.Platform$OS.type == "unix") { options(future.fork.enable = TRUE); future::plan(future::multicore, workers = workers) }
   else future::plan(future::multisession, workers = workers)
   invisible(workers)
+}
+sim_stop_workers <- function() {
+  future::plan(future::sequential)
+  if (.Platform$OS.type != "unix") return(invisible(0L))
+  kids <- tryCatch(get("children", envir = asNamespace("parallel"))(), error = function(e) list())
+  pids <- unlist(lapply(kids, function(k) k$pid))
+  alive <- function(p) isTRUE(tryCatch(tools::pskill(p, 0L), error = function(e) FALSE))
+  if (length(pids)) suppressWarnings({
+    for (p in pids) if (alive(p)) tools::pskill(p, tools::SIGTERM)
+    Sys.sleep(1); for (p in pids) if (alive(p)) tools::pskill(p, tools::SIGKILL)
+    try(parallel::mccollect(kids, wait = FALSE), silent = TRUE)                # the ended workers are cleared from R's list of forked processes
+    ## and from future's list of running forked tasks, where that list exists under this name (it is internal to
+    ## future; if it is not there, nothing is done and a later task may warn that a child no longer exists)
+    tryCatch({ ns <- asNamespace("future"); ns$FutureRegistry(sprintf("multicore-%s", ns$session_uuid()), action = "reset") }, error = function(e) NULL)
+  })
+  invisible(length(pids))
 }
 
 ## ---- the queue ----------------------------------------------------------------------------------

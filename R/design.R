@@ -68,10 +68,3 @@ print.cv_design <- function(x, ...) {
   h
 }
 
-## Whether the partition of a synthetic dataset is the union of the partitions
-## of its halves: the procedure has K equal folds and
-## n = 2h. Stratified folds are equal only when each class count is a multiple
-## of K, so stratified designs draw the full run's partition on its own.
-.union_partition <- function(design, n, h) {
-  design$type == "kfold" && !design$stratified && n == 2L * h
-}

@@ -70,7 +70,7 @@ if (RUN) {
   cat(length(queue), "tasks to run on", WORKERS, "workers.\n")
   if (length(queue)) {
     sim_plan(WORKERS)
-    bad <- tryCatch(sim_dispatch(queue, cells, OUT_DIR, list(B = B, RQ = RQ, design = DESIGN), WORKERS), finally = plan(sequential))   # the workers are stopped whatever happens
+    bad <- tryCatch(sim_dispatch(queue, cells, OUT_DIR, list(B = B, RQ = RQ, design = DESIGN), WORKERS), finally = sim_stop_workers())   # the workers are shut down when the queue is done, and when the run is stopped or fails
     if (length(bad)) cat(length(bad), "task(s) failed and were not saved; run the script again to retry them. First:", bad[1], "\n")
   }
 }

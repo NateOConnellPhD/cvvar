@@ -27,7 +27,7 @@ Every run, truth file and table is written to one output folder. It is `cvvar_si
 options(cvvar.sim_dir = "path/to/output")
 ```
 
-The drivers run in parallel on all cores but one, through `future` (forked copies of the R session on Mac and Linux, separate R sessions on Windows), and they are resumable: each finished dataset and truth batch is stored in a file of its own, so sourcing a driver again continues where it stopped. The main grid can be split over machines, one grid each, with `options(cvvar.sim_parts = "binary")` or `"continuous"` set before the driver is sourced.
+The drivers run in parallel on all cores but one, through `future` (forked copies of the R session on Mac and Linux, separate R sessions on Windows; a driver shuts its workers down when it ends or is stopped), and they are resumable: each finished dataset and truth batch is stored in a file of its own, so sourcing a driver again continues where it stopped. The main grid can be split over machines, one grid each, with `options(cvvar.sim_parts = "binary")` or `"continuous"` set before the driver is sourced.
 
 ## The code
 

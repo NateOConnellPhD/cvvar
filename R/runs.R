@@ -587,9 +587,9 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
     one <- function(q) {
       bq <- .run_base(base, q)
       hseed <- .block_seeds(ctx, "syn_half", 0L, r, 2L, h, q)
-      f <- if (loo) seq_len(n) else if (.union_partition(ctx$design, n, h)) {
-        f <- integer(n); for (j in 1:2) f[halves[[j]]] <- .rrng_draw_folds(hseed[1, j], ctx$design$K, isTRUE(ctx$design$stratified), as.numeric(y[halves[[j]]])); f
-      } else .rrng_draw_folds(as.integer(.fseed(ctx, task_seed(bq, "syn_run", r), "syn_full", n, r, 0L, q)), ctx$design$K, isTRUE(ctx$design$stratified), as.numeric(y))
+      ## the full run's partition is drawn on its own, apart from the partitions of the halves: given the synthetic
+      ## dataset, its full-run estimate and its half estimates are then independent
+      f <- if (loo) seq_len(n) else .rrng_draw_folds(as.integer(.fseed(ctx, task_seed(bq, "syn_run", r), "syn_full", n, r, 0L, q)), ctx$design$K, isTRUE(ctx$design$stratified), as.numeric(y))
       zf <- .engine_blocks(ctx, xs, y, matrix(seq_len(n), n, 1L), r, n, 1L, matrix(1L, 1L, 1L), 0L, FALSE, matrix(as.integer(f), n, 1L))
       zh <- .engine_blocks(ctx, xs, y, matrix(perm, ncol = 1L), r, h, 2L, hseed, 0L, FALSE)
       list(full = blk(zf, 1L), half = lapply(1:2, function(j) blk(zh, j)),
@@ -608,8 +608,7 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
   one <- function(q) {
     bq <- .run_base(base, q)
     hf <- lapply(1:2, function(j) { .set_task_seed(.fseed(ctx, task_seed(bq, "syn_half", r, j), "syn_half", h, r, j, q)); .draw_folds(ctx$design, y[halves[[j]]]) })
-    if (.union_partition(ctx$design, n, h)) { f <- integer(n); f[halves[[1]]] <- hf[[1]]; f[halves[[2]]] <- hf[[2]] }
-    else { .set_task_seed(.fseed(ctx, task_seed(bq, "syn_run", r), "syn_full", n, r, 0L, q)); f <- .draw_folds(ctx$design, y) }
+    .set_task_seed(.fseed(ctx, task_seed(bq, "syn_run", r), "syn_full", n, r, 0L, q)); f <- .draw_folds(ctx$design, y)   # drawn on its own, apart from the halves' partitions
     list(full = run(NULL, f), half = lapply(1:2, function(j) run(halves[[j]], hf[[j]])),
          layers = lapply(seq_along(ctx$layers$a), function(k) {
            a <- ctx$layers$a[k]; nb <- ctx$layers$B[k]; pk <- pks[[k]]
