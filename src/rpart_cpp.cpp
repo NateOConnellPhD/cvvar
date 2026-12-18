@@ -15,6 +15,7 @@
 
 #include "no_fma.h"
 #include <Rcpp.h>
+#include <Rversion.h>
 #include <R_ext/Memory.h>
 #include <vector>
 #include <algorithm>
@@ -30,9 +31,17 @@ struct CallData { SEXP args[12]; int nargs; bool pred; SEXP result; };
 SEXP body(void* d) {
   CallData* c = static_cast<CallData*>(d);
   SEXP ns = PROTECT(R_FindNamespace(PROTECT(Rf_mkString("rpart"))));
-  SEXP fn = PROTECT(Rf_findVarInFrame(ns, Rf_install(c->pred ? "C_pred_rpart" : "C_rpart")));
+  SEXP sym = Rf_install(c->pred ? "C_pred_rpart" : "C_rpart");
+  // The routine's object in rpart's namespace. From R 4.5.0 the lookup offered to packages is R_getVarEx(), and from
+  // R 4.6 Rf_findVarInFrame() is no longer declared for them; earlier versions have only the latter.
+#if R_VERSION >= R_Version(4, 5, 0)
+  SEXP fn = PROTECT(R_getVarEx(sym, ns, FALSE, R_NilValue));
+  if (fn == R_NilValue) Rf_error("rpart's compiled routines were not found");
+#else
+  SEXP fn = PROTECT(Rf_findVarInFrame(ns, sym));
   if (fn == R_UnboundValue) Rf_error("rpart's compiled routines were not found");
   if (TYPEOF(fn) == PROMSXP) fn = Rf_eval(fn, ns);
+#endif
   SEXP args = PROTECT(Rf_allocList(c->nargs)), q = args;
   for (int i = 0; i < c->nargs; ++i, q = CDR(q)) SETCAR(q, c->args[i]);
   SEXP call = PROTECT(Rf_lcons(Rf_install(".Call"), PROTECT(Rf_cons(fn, args))));
