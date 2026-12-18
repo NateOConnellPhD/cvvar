@@ -11,7 +11,9 @@ ElnetDriver::fit, FitPathBinomial, FitPathGaussian and ElnetPathCRTPBase::fit, o
 time (same copyright and license).
 
 src/rpart_cpp.cpp follows the R code of the R package rpart's rpart(), rpart.class(), rpart.anova(), rpart.control(),
-pred.rpart() and predict.rpart() (rpart's compiled routines are called from the installed rpart, not copied):
+pred.rpart() and predict.rpart(). src/rpart_own.cpp and src/rpart_kernels.h are adapted from rpart's C code
+(rpart.c, partition.c, bsplit.c, nodesplit.c, mysort.c, anova.c, gini.c and pred_rpart.c), for numeric predictors
+without missing values:
 
   Copyright (C) Terry Therneau, Beth Atkinson and Brian Ripley. Licensed under the GNU General Public License,
   version 2 or 3. Source: https://CRAN.R-project.org/package=rpart

@@ -550,6 +550,16 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// rpart_own_state_cpp
+Rcpp::IntegerVector rpart_own_state_cpp();
+RcppExport SEXP _cvvar_rpart_own_state_cpp() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(rpart_own_state_cpp());
+    return rcpp_result_gen;
+END_RCPP
+}
 // rpart_fit_predict_cpp
 Rcpp::NumericVector rpart_fit_predict_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericVector& y, const Rcpp::List& params, const Rcpp::NumericMatrix& newx);
 RcppExport SEXP _cvvar_rpart_fit_predict_cpp(SEXP XSEXP, SEXP ySEXP, SEXP paramsSEXP, SEXP newxSEXP) {
@@ -576,6 +586,21 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type K(KSEXP);
     Rcpp::traits::input_parameter< const Rcpp::List& >::type params(paramsSEXP);
     rcpp_result_gen = Rcpp::wrap(rpart_run_cpp(X, y, folds, K, params));
+    return rcpp_result_gen;
+END_RCPP
+}
+// rpart_own_compare_cpp
+int rpart_own_compare_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericVector& y, const Rcpp::List& params, const Rcpp::NumericMatrix& newx, int variant);
+RcppExport SEXP _cvvar_rpart_own_compare_cpp(SEXP XSEXP, SEXP ySEXP, SEXP paramsSEXP, SEXP newxSEXP, SEXP variantSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List& >::type params(paramsSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type newx(newxSEXP);
+    Rcpp::traits::input_parameter< int >::type variant(variantSEXP);
+    rcpp_result_gen = Rcpp::wrap(rpart_own_compare_cpp(X, y, params, newx, variant));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -994,8 +1019,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_cvvar_ridge_logit_cv_path", (DL_FUNC) &_cvvar_ridge_logit_cv_path, 4},
     {"_cvvar_ridge_cal_brier", (DL_FUNC) &_cvvar_ridge_cal_brier, 8},
     {"_cvvar_ridge_ls_cv", (DL_FUNC) &_cvvar_ridge_ls_cv, 4},
+    {"_cvvar_rpart_own_state_cpp", (DL_FUNC) &_cvvar_rpart_own_state_cpp, 0},
     {"_cvvar_rpart_fit_predict_cpp", (DL_FUNC) &_cvvar_rpart_fit_predict_cpp, 4},
     {"_cvvar_rpart_run_cpp", (DL_FUNC) &_cvvar_rpart_run_cpp, 5},
+    {"_cvvar_rpart_own_compare_cpp", (DL_FUNC) &_cvvar_rpart_own_compare_cpp, 5},
     {"_cvvar_rrng_unif", (DL_FUNC) &_cvvar_rrng_unif, 2},
     {"_cvvar_rrng_sample_int", (DL_FUNC) &_cvvar_rrng_sample_int, 2},
     {"_cvvar_rrng_draw_folds", (DL_FUNC) &_cvvar_rrng_draw_folds, 4},

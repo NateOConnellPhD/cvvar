@@ -37,6 +37,7 @@ rpt::Params rpart_params(const Rcpp::List& L) {
   P.usesurrogate = Rcpp::as<double>(L["usesurrogate"]); P.surrogatestyle = Rcpp::as<double>(L["surrogatestyle"]); P.maxdepth = Rcpp::as<double>(L["maxdepth"]);
   P.split = Rcpp::as<int>(L["split"]);
   if (L.containsElementNamed("skip_search")) P.skip_search = Rcpp::as<bool>(L["skip_search"]);
+  if (L.containsElementNamed("own")) P.own = Rcpp::as<bool>(L["own"]);
   return P;
 }
 
@@ -51,8 +52,18 @@ bool fit_predict_34(const Spec& sp, const arma::mat& Xb, const arma::vec& yb, co
     if (!f.ok) return false;
     ok = gnet::predict(f.full, f.s, sp.gp.family, Xe.memptr(), Xe.n_rows, Xe.n_rows, out);
   } else {
-    const bool complete = !rpt::any_missing(Xt.memptr(), Xt.n_elem) && !rpt::any_missing(Xe.memptr(), Xe.n_elem);
-    rpt::Tree t = rpt::fit(Xt.memptr(), nt, p, yt.memptr(), sp.rp, complete);
+    // the fits on rows of the same block share one sort of each predictor without ties, and one look for missing
+    // values: the training and held-out rows are rows of the block
+    static thread_local std::vector<int> presorted, scratch, rows; static thread_local std::vector<unsigned char> have;
+    rpt::SortHint hint{nullptr, nullptr}; bool hinted = false;
+    const rpt::BlockSort* bs = sp.rp.own && sp.rp.skip_search ? rpt::block_sort(Xb.memptr(), Xb.n_rows, p) : nullptr;
+    const bool complete = (bs && bs->complete) || (!rpt::any_missing(Xt.memptr(), Xt.n_elem) && !rpt::any_missing(Xe.memptr(), Xe.n_elem));
+    if (bs && bs->complete) {
+      rows.resize(nt); for (int i = 0; i < nt; ++i) rows[i] = (int) tr[i];
+      hinted = rpt::sort_hint(*bs, rows.data(), nt, presorted, have, scratch);
+      if (hinted) { hint.presorted = presorted.data(); hint.have = have.data(); }
+    }
+    rpt::Tree t = rpt::fit(Xt.memptr(), nt, p, yt.memptr(), sp.rp, complete, hinted ? &hint : nullptr);
     if (!t.ok) return false;
     ok = rpt::predict(t, Xe.memptr(), Xe.n_rows, Xe.n_rows, p, out);
     for (arma::uword i = 0; i < Xe.n_rows && ok; ++i) if (!R_finite(out[i])) ok = false;

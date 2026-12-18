@@ -1,7 +1,7 @@
 Package: cvvar
 Type: Package
 Title: Variance and Intervals for Cross-Validation Estimates
-Version: 0.0.0.9007
+Version: 0.0.0.9008
 Authors@R: c(person("Nathaniel", "O'Connell", role = c("aut", "cre"),
     email = "nathaniel.oconnell@wfusm.edu"),
     person("Jerome", "Friedman", role = c("ctb", "cph"), comment = "glmnet's solver in src/glmnetpp"),
@@ -11,9 +11,9 @@ Authors@R: c(person("Nathaniel", "O'Connell", role = c("aut", "cre"),
     person("Kenneth", "Tay", role = c("ctb", "cph"), comment = "glmnet's solver in src/glmnetpp"),
     person("Noah", "Simon", role = c("ctb", "cph"), comment = "glmnet's solver in src/glmnetpp"),
     person("James", "Yang", role = c("ctb", "cph"), comment = "glmnet's solver in src/glmnetpp (glmnetpp)"),
-    person("Terry", "Therneau", role = c("ctb", "cph"), comment = "rpart's R code followed in src/rpart_cpp.cpp"),
-    person("Beth", "Atkinson", role = c("ctb", "cph"), comment = "rpart's R code followed in src/rpart_cpp.cpp"),
-    person("Brian", "Ripley", role = c("ctb", "cph"), comment = "rpart's R code followed in src/rpart_cpp.cpp"),
+    person("Terry", "Therneau", role = c("ctb", "cph"), comment = "rpart's R code followed in src/rpart_cpp.cpp; rpart's C code adapted in src/rpart_own.cpp and src/rpart_kernels.h"),
+    person("Beth", "Atkinson", role = c("ctb", "cph"), comment = "rpart's R code followed in src/rpart_cpp.cpp; rpart's C code adapted in src/rpart_own.cpp and src/rpart_kernels.h"),
+    person("Brian", "Ripley", role = c("ctb", "cph"), comment = "rpart's R code followed in src/rpart_cpp.cpp; rpart's C code adapted in src/rpart_own.cpp and src/rpart_kernels.h"),
     person("R Core Team", role = c("ctb", "cph"), comment = "R's random number generation and random variates in src/rrng.h and src/rrng_dist.h"))
 Description: Computes HAVEN, the half-sample anchored variance extrapolated
     to n, for the variance of a cross-validation estimate of predictive

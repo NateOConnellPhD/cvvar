@@ -246,7 +246,11 @@ as_cv_model.rpart <- function(object, data, name = NULL, env = parent.frame(), .
   if (!all(need %in% names(ct)) || !all(vapply(ct[need], function(v) is.numeric(v) && length(v) == 1L && is.finite(v), TRUE))) return(NULL)
   ## skip_search: rpart's searches for surrogate and competitor splits are left out where no row has a missing value
   ## (src/rpart_cpp.cpp); options(cvvar.rpart_skip_search = FALSE) keeps them
-  c(list(method = if (meth == "class") 3L else 1L, split = as.integer(split), skip_search = !isFALSE(getOption("cvvar.rpart_skip_search"))),
+  ## own: where no row has a missing value the tree is grown by rpart's algorithm in cvvar (src/rpart_own.cpp), once a
+  ## comparison with the installed rpart at first use has shown the same trees; options(cvvar.rpart_own = FALSE)
+  ## keeps rpart's routine
+  c(list(method = if (meth == "class") 3L else 1L, split = as.integer(split), skip_search = !isFALSE(getOption("cvvar.rpart_skip_search")),
+         own = !isFALSE(getOption("cvvar.rpart_own"))),
     lapply(ct[need], as.numeric))
 }
 .rpart_cpp_model <- function(fp, P) {

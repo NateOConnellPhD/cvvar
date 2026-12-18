@@ -198,10 +198,19 @@ sim_run_dataset <- function(cell, index, dir, B = 100L, RQ = 50L, layers = NULL,
                cvvar_version = pkg$Version, cvvar_commit = cvvar:::.cvvar_commit(pkg),
                ranger_version = rg$Version, ranger_commit = if (is.null(rg$RemoteSha)) NA_character_ else rg$RemoteSha,
                rangerfast_version = rf$Version, rangerfast_commit = if (is.null(rf$RemoteSha)) NA_character_ else rf$RemoteSha,
-               created = format(Sys.time())), f)
+               rpart_version = if (requireNamespace("rpart", quietly = TRUE)) as.character(utils::packageVersion("rpart")) else NA_character_,
+               rpart_code = sim_rpart_code(), created = format(Sys.time())), f)
   TRUE
 }
 
+## How CART refits grow their trees in this session, for the record in every dataset file: "cvvar" (cvvar's own rpart
+## code, after it reproduced the installed rpart on generated data at first use) or "rpart" (the installed rpart's
+## routine), for the anova and class methods. The trees are the installed rpart's either way.
+sim_rpart_code <- function() {
+  if (!requireNamespace("rpart", quietly = TRUE)) return(c(anova = NA_character_, class = NA_character_))
+  st <- cvvar:::.rpart_own_state_cpp()
+  stats::setNames(ifelse(st > 0L & !isFALSE(getOption("cvvar.rpart_own")), "cvvar", "rpart"), names(st))
+}
 sim_put <- function(obj, f) { dir.create(dirname(f), showWarnings = FALSE, recursive = TRUE); tmp <- paste0(f, ".tmp", Sys.getpid()); saveRDS(obj, tmp); file.rename(tmp, f) }
 
 ## Workers: forked copies of this R session on Mac and Linux (inside RStudio too), separate R sessions on Windows.
@@ -212,6 +221,7 @@ sim_put <- function(obj, f) { dir.create(dirname(f), showWarnings = FALSE, recur
 sim_plan <- function(workers) {
   sim_stop_workers()
   for (p in c("ranger", "rangerfast", "glmnet", "rpart", "Matrix")) suppressMessages(requireNamespace(p, quietly = TRUE))
+  sim_rpart_code()                                         # the comparison with the installed rpart, made once, before the workers are forked
   if (.Platform$OS.type == "unix") { options(future.fork.enable = TRUE); future::plan(future::multicore, workers = workers) }
   else future::plan(future::multisession, workers = workers)
   invisible(workers)

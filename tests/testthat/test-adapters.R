@@ -172,6 +172,49 @@ test_that("rpart refits without the surrogate and competitor searches give the s
   expect_identical(r1$full$est, r0$full$est); expect_identical(r1$sweeps[[1]]$est_runs, r0$sweeps[[1]]$est_runs); expect_identical(r1$synthetic$full_est_runs, r0$synthetic$full_est_runs)
 })
 
+test_that("trees grown by cvvar's own rpart code are the installed rpart's trees, node for node and bit for bit", {
+  skip_if_not_installed("rpart")
+  st <- cvvar:::.rpart_own_state_cpp(); expect_named(st, c("anova", "class")); expect_true(all(st %in% c(-1L, 1L, 2L)))
+  skip_if(any(st < 0L), "the installed rpart is not reproduced by cvvar's own code on this machine; rpart's routine is used")
+  cmp <- cvvar:::.rpart_own_compare_cpp; runc <- cvvar:::.rpart_run_cpp; fpc <- cvvar:::.rpart_fit_predict_cpp
+  ctl <- list(c(20, 7, 0.01, 30), c(10, 3, 0.001, 30), c(2, 1, 0, 30), c(20, 7, 0.01, 2))
+  for (meth in c(3L, 1L)) for (n in c(30L, 120L, 400L)) for (s in 1:4) {
+    set.seed(1000L * meth + 10L * n + s); p <- 7L; X <- matrix(rnorm(n * p), n, p, dimnames = list(NULL, paste0("x", 1:p)))
+    X[, 2] <- round(X[, 2]); X[, 3] <- as.numeric(X[, 3] > 0); X[, 4] <- round(X[, 4], 1); if (s == 2L) X[, 1] <- round(X[, 1])     # tied values, also in the first predictor
+    if (s == 3L) X[, 7] <- X[, 5]                                                                                                 # two identical predictors: equally good splits
+    eta <- X[, 1] - 0.7 * X[, 5] + 0.5 * X[, 3] * X[, 6]
+    y <- if (meth == 3L) as.numeric(rbinom(n, 1, plogis(eta))) else if (s == 4L) round(eta + rnorm(n)) else eta + rnorm(n)
+    folds <- sample(rep(1:5, length.out = n))
+    for (cc in ctl) for (sp in if (meth == 3L) 1:2 else 1L) {
+      P <- list(method = meth, split = sp, skip_search = TRUE, own = TRUE, minsplit = cc[1], minbucket = cc[2], cp = cc[3], maxcompete = 4, maxsurrogate = 5,
+                usesurrogate = 2, surrogatestyle = 0, maxdepth = cc[4])
+      for (k in 1:2) { tr <- which(folds != k); expect_identical(cmp(X[tr, , drop = FALSE], y[tr], P, X[-tr, , drop = FALSE], st[[if (meth == 3L) "class" else "anova"]]), 1L) }
+      ## a whole run, where the folds share the sort of the predictors without ties, against rpart's routine
+      P0 <- P; P0$own <- FALSE
+      expect_identical(runc(X, y, folds, 5L, P), runc(X, y, folds, 5L, P0))
+      expect_identical(runc(X, y, folds, 5L, P), runc(X, y, folds, 5L, P))                                  # and again, from the kept sort
+    }
+  }
+  ## rpart()'s own predictions
+  set.seed(31); n <- 200; d <- data.frame(a = rnorm(n), b = round(rnorm(n)), c = rnorm(n)); d$y <- factor(rbinom(n, 1, plogis(d$a - d$b)), levels = 0:1); tr <- 1:150
+  f <- rpart::rpart(y ~ ., data = d[tr, ], method = "class", control = rpart::rpart.control(xval = 0))
+  P <- list(method = 3L, split = 1L, skip_search = TRUE, own = TRUE, minsplit = 20, minbucket = 7, cp = 0.01, maxcompete = 4, maxsurrogate = 5, usesurrogate = 2, surrogatestyle = 0, maxdepth = 30)
+  expect_identical(as.numeric(fpc(as.matrix(d[tr, 1:3]), as.numeric(d$y[tr]) - 1, P, as.matrix(d[-tr, 1:3]))), as.numeric(unname(stats::predict(f, d[-tr, ])[, "1"])))
+  ## a missing value, a single class: rpart's routine does the fit, with the same result as before
+  Xn <- as.matrix(d[, 1:3]); Xn[5, 2] <- NA; P0 <- P; P0$own <- FALSE
+  expect_identical(fpc(Xn[tr, ], as.numeric(d$y[tr]) - 1, P, Xn[-tr, ]), fpc(Xn[tr, ], as.numeric(d$y[tr]) - 1, P0, Xn[-tr, ]))
+  expect_identical(fpc(as.matrix(d[tr, 1:3]), rep(1, 150), P, as.matrix(d[-tr, 1:3])), fpc(as.matrix(d[tr, 1:3]), rep(1, 150), P0, as.matrix(d[-tr, 1:3])))
+  ## through haven_runs(), and the option that keeps rpart's routine
+  set.seed(8); n <- 120; df <- data.frame(a = rnorm(n), b = rnorm(n), c = round(rnorm(n))); df$y <- df$a - df$b + rnorm(n)
+  fit <- rpart::rpart(y ~ ., data = df, method = "anova", control = rpart::rpart.control(minsplit = 10, minbucket = 3, cp = 0.001, xval = 0))
+  go <- function(m) haven_runs(list(cart = m), df[, c("a", "b", "c")], df$y, design = cv_design(5L), metric = "mse", R = 2L, B = 4L, RQ = 4L, seed = 4L)
+  m1 <- as_cv_model(fit, df); op <- options(cvvar.rpart_own = FALSE); m0 <- as_cv_model(fit, df); options(op)
+  expect_true(m1$rpart$own); expect_false(m0$rpart$own)
+  r1 <- go(m1); r0 <- go(m0)
+  expect_identical(r1$full$est, r0$full$est); expect_identical(r1$sweeps[[1]]$est_runs, r0$sweeps[[1]]$est_runs); expect_identical(r1$synthetic$full_est_runs, r0$synthetic$full_est_runs)
+  expect_identical(r1$synthetic$half_est_runs, r0$synthetic$half_est_runs)
+})
+
 test_that("ranger forests are refit by rangerfast when it grows the installed ranger's forests, with the same runs", {
   skip_if_not_installed("ranger"); skip_if_not_installed("rangerfast")
   rep <- utils::packageDescription("rangerfast")[["Config/rangerfast/reproduces"]]

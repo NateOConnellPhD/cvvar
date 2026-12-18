@@ -141,12 +141,20 @@
     .Call(`_cvvar_ridge_ls_cv`, X, y, foldid, nlam)
 }
 
+.rpart_own_state_cpp <- function() {
+    .Call(`_cvvar_rpart_own_state_cpp`)
+}
+
 .rpart_fit_predict_cpp <- function(X, y, params, newx) {
     .Call(`_cvvar_rpart_fit_predict_cpp`, X, y, params, newx)
 }
 
 .rpart_run_cpp <- function(X, y, folds, K, params) {
     .Call(`_cvvar_rpart_run_cpp`, X, y, folds, K, params)
+}
+
+.rpart_own_compare_cpp <- function(X, y, params, newx, variant) {
+    .Call(`_cvvar_rpart_own_compare_cpp`, X, y, params, newx, variant)
 }
 
 .rrng_unif <- function(seed, k) {
@@ -244,4 +252,3 @@
 .smooth_fit_cpp <- function(X, cont_idx) {
     .Call(`_cvvar_smooth_fit_cpp`, X, cont_idx)
 }
-

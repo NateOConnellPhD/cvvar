@@ -1,7 +1,10 @@
 // rpart() refits in C++: rpart()'s R code for numeric predictors and the "class" and "anova" methods done step for step
 // (rpart.class() and rpart.anova(), rpart.control()'s option vector, the frame rpart() builds, pred.rpart() and
-// predict.rpart()), with the tree grown and predicted by the installed rpart's own compiled routines (C_rpart and
-// C_pred_rpart), so that a refit is the user's rpart on every platform, however that rpart was compiled.
+// predict.rpart()). Where no value is missing the tree is grown by rpart's algorithm in cvvar (rpart_own.cpp), once a
+// comparison with the installed rpart on generated data, made at first use, has shown the same trees, node for node
+// and bit for bit; otherwise, and whenever a value is missing, by the installed rpart's own compiled routines (C_rpart
+// and C_pred_rpart). Either way a refit is the user's rpart on every platform, however that rpart was compiled.
+// options(cvvar.rpart_own = FALSE), set before the model is built, keeps rpart's routines.
 // The internal cross-validation (xval) is skipped: it never changes the tree or its predictions (tested), only the
 // cp table's cross-validated error, which prediction does not use.
 // Where no row has a missing value, in the rows the tree is grown from or in the rows it predicts, the searches for
@@ -15,6 +18,8 @@
 #include <R_ext/Memory.h>
 #include <vector>
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include "rpart_cpp.h"
 
 namespace rpt {
@@ -41,9 +46,24 @@ SEXP safe_call(CallData& c) { return R_tryCatchError(body, &c, on_error, nullptr
 
 }  // namespace
 
-bool any_missing(const double* x, std::size_t len) { for (std::size_t i = 0; i < len; ++i) if (ISNAN(x[i])) return true; return false; }
+// NA and NaN are the values that differ from themselves
+bool any_missing(const double* x, std::size_t len) { std::size_t bad = 0; for (std::size_t i = 0; i < len; ++i) bad += x[i] != x[i]; return bad != 0; }
 
-Tree fit(const double* X, int n, int p, const double* y, const Params& P, bool no_missing) {
+namespace {
+Tree fit_rpart(const double* X, int n, int p, const double* y, const Params& P, bool no_missing);
+}
+
+Tree fit(const double* X, int n, int p, const double* y, const Params& P, bool no_missing, const SortHint* hint) {
+  if (no_missing && P.skip_search && P.own) {            // grown here, where that reproduces the installed rpart
+    const int variant = own_state(P.method);
+    if (variant > 0) { Tree t; if (grow_own(X, n, p, y, P, variant, false, t, hint)) return t; }
+  }
+  return fit_rpart(X, n, p, y, P, no_missing);
+}
+
+namespace {
+// The tree from the installed rpart's routine
+Tree fit_rpart(const double* X, int n, int p, const double* y, const Params& P, bool no_missing) {
   Tree t; t.ok = false;
   const bool skip = P.skip_search && no_missing;
   const void* vmax = vmaxget();                      // rpart's R_alloc memory is released after each fit
@@ -52,11 +72,10 @@ Tree fit(const double* X, int n, int p, const double* y, const Params& P, bool n
   Rcpp::NumericVector opt = Rcpp::NumericVector::create(P.minsplit, P.minbucket, P.cp, skip ? 0.0 : P.maxcompete, skip ? 0.0 : P.maxsurrogate, P.usesurrogate,
                                                         P.surrogatestyle, P.maxdepth, 0.0);
   Rcpp::NumericVector parms, ymat(n), wt(n, 1.0), cost(p, 1.0);
-  double c1 = 0, c2 = 0, pr1 = 0, pr2 = 0;
+  double c1 = 0, c2 = 0, pr1 = 0, pr2 = 0, cf1 = 0, cf2 = 0;
   if (P.method == 3) {                               // rpart.class(): codes 1, 2; prior = counts / sum(counts); loss 1 - I
     for (int i = 0; i < n; ++i) { ymat[i] = y[i] == 1.0 ? 2.0 : 1.0; if (y[i] == 1.0) c2 += 1; else c1 += 1; }
-    long double s = 0; s += c1; s += c2; double tot = (double) s;
-    pr1 = c1 / tot; pr2 = c2 / tot;
+    class_priors(c1, c2, &pr1, &pr2, &cf1, &cf2);
     parms = Rcpp::NumericVector::create(pr1, pr2, 0.0, 1.0, 1.0, 0.0, (double) P.split);
   } else { for (int i = 0; i < n; ++i) ymat[i] = y[i]; parms = Rcpp::NumericVector::create(0.0); }
   Rcpp::NumericMatrix xm(n, p); std::copy(X, X + (std::size_t) n * p, xm.begin());
@@ -70,8 +89,7 @@ Tree fit(const double* X, int n, int p, const double* y, const Params& P, bool n
   t.nnode = nnode; t.usesur = (int) P.usesurrogate;
   t.leafval.resize(nnode);
   if (P.method == 3) {                               // yprob: dnode class counts %*% diag(prior / pmax(1, counts)), / rowSums
-    const double f1 = pr1 / std::max(1.0, c1), f2 = pr2 / std::max(1.0, c2);
-    for (int r = 0; r < nnode; ++r) { double t1 = dnode(r, 4) * f1, t2 = dnode(r, 5) * f2; long double s = 0; s += t1; s += t2; t.leafval[r] = t2 / (double) s; }
+    for (int r = 0; r < nnode; ++r) t.leafval[r] = class_value(dnode(r, 4), dnode(r, 5), cf1, cf2);
   } else for (int r = 0; r < nnode; ++r) t.leafval[r] = dnode(r, 3);
   Rcpp::IntegerMatrix isplit = L["isplit"]; Rcpp::NumericMatrix dsplit = L["dsplit"];
   t.nsplit = isplit.nrow();
@@ -95,8 +113,10 @@ Tree fit(const double* X, int n, int p, const double* y, const Params& P, bool n
   t.ok = true;
   return t;
 }
+}  // namespace
 
 bool predict(const Tree& t, const double* Xnew, int m, int ld, int p, double* out) {
+  if (t.own) { predict_own(t, Xnew, m, ld, out); return true; }
   if (t.nsplit == 0) { for (int i = 0; i < m; ++i) out[i] = t.leafval[0]; return true; }   // root-only tree
   const void* vmax = vmaxget();
   Rcpp::NumericVector xd((std::size_t) m * p); Rcpp::IntegerVector xmiss((std::size_t) m * p);
@@ -114,7 +134,103 @@ bool predict(const Tree& t, const double* Xnew, int m, int ld, int p, double* ou
   return ok;
 }
 
+namespace {
+
+// ---- which code grows the trees: decided once per method and session by comparison with the installed rpart ----
+int own_states[2] = {0, 0};                          // anova, class: 0 not decided yet
+
+// Whether the tree grown here (b, with its node and split details) is the tree rpart's routine returned (a): the same
+// nodes with the same numbers, sizes and values, and the same splits (predictor, point, direction, count, improvement),
+// doubles compared bit for bit
+bool same_tree(const Tree& a, const Tree& b) {
+  if (!a.ok || !b.ok || !b.own || a.nnode != b.nnode || a.nsplit != b.nsplit) return false;
+  const int nn = a.nnode, ns = a.nsplit;
+  if ((int) a.leafval.size() != nn || (int) b.leafval.size() != nn || std::memcmp(a.leafval.data(), b.leafval.data(), sizeof(double) * nn) != 0) return false;
+  if (ns == 0) return true;
+  if ((int) b.nnum.size() != nn || (int) b.o_nobs.size() != nn || (int) b.o_improve.size() != ns || (int) b.o_count.size() != ns) return false;
+  int s = 0;
+  for (int r = 0; r < nn; ++r) {
+    if (a.nnum[r] != b.nnum[r] || a.nodes[r] != b.o_nobs[r]) return false;
+    if (b.o_var[r] < 0) { if (a.nodes[r + 3 * nn] != 0) return false; continue; }
+    if (s >= ns || a.nodes[r + 3 * nn] != s + 1 || a.vnum[s] != b.o_var[r] + 1) return false;
+    if (a.split[s] != (double) b.o_count[s] || a.split[s + ns] != (double) b.o_dir[r]) return false;
+    if (std::memcmp(&a.split[s + 2 * ns], &b.o_improve[s], sizeof(double)) != 0 || std::memcmp(&a.split[s + 3 * ns], &b.o_split[r], sizeof(double)) != 0) return false;
+    ++s;
+  }
+  return s == ns;
+}
+
+// rpart's routine against the code here on one dataset: 1 the same tree and the same predictions for the rows of
+// Xnew, 0 not the same, -1 no comparison (one of the two has no tree for this dataset)
+int compare_one(const double* X, int n, int p, const double* y, const Params& P0, int variant, const double* Xnew, int m) {
+  Params P = P0; P.skip_search = true;
+  Tree a = fit_rpart(X, n, p, y, P, true);
+  Tree b; const bool grown = grow_own(X, n, p, y, P, variant, true, b);
+  if (!a.ok || !grown) return -1;
+  if (!same_tree(a, b)) return 0;
+  if (m > 0) {
+    std::vector<double> pa(m), pb(m);
+    if (!predict(a, Xnew, m, m, p, pa.data())) return -1;
+    predict_own(b, Xnew, m, m, pb.data());
+    if (std::memcmp(pa.data(), pb.data(), sizeof(double) * m) != 0) return 0;
+  }
+  return 1;
+}
+
+// A generator of its own, so that the comparison leaves R's random numbers alone
+struct Draws { unsigned long long s; double unif() { s ^= s >> 12; s ^= s << 25; s ^= s >> 27; return (double) ((s * 2685821657736338717ULL) >> 11) * (1.0 / 9007199254740992.0); } };
+
+// Datasets of 8 to 300 rows with continuous, rounded (tied) and binary predictors, continuous, tied and binary outcomes,
+// and six settings of minsplit, minbucket, cp and maxdepth (both splitting rules for classes): the first kernel
+// variant that reproduces rpart's routine on every one of them, or -1
+int decide(int method) {
+  static const int sizes[] = {8, 20, 40, 80, 160, 300}, ps[] = {1, 4};
+  static const double controls[][4] = {{20, 7, 0.01, 30}, {10, 3, 0.001, 30}, {2, 1, 0.0, 30}, {5, 2, 0.05, 30}, {20, 7, 0.01, 2}, {6, 2, 0.0001, 4}};
+  for (int variant = 1; variant <= 2; ++variant) {
+    Draws d{0x9E3779B97F4A7C15ULL + 1000003ULL * (unsigned long long) method}; for (int i = 0; i < 20; ++i) d.unif();
+    bool all = true; int compared = 0;
+    for (int n : sizes) for (int p : ps) for (int kind = 0; kind < 3 && all; ++kind) {
+      const int m = 40; std::vector<double> X((std::size_t) n * p), y(n), Xnew((std::size_t) m * p);
+      for (int j = 0; j < p; ++j) { const int type = (j + kind) % 3;
+        for (int i = 0; i < n + m; ++i) { double v = 4.0 * d.unif() - 2.0; if (type == 1) v = std::floor(v * 5.0 + 0.5) / 5.0; else if (type == 2) v = v > 0.3 ? 1.0 : 0.0;
+          if (i < n) X[i + (std::size_t) n * j] = v; else Xnew[(i - n) + (std::size_t) m * j] = v; } }
+      for (int i = 0; i < m / 2; ++i) for (int j = 0; j < p; ++j) Xnew[i + (std::size_t) m * j] = X[(i * 7) % n + (std::size_t) n * j];   // some rows of X itself
+      for (int i = 0; i < n; ++i) { double eta = X[i] - (p > 1 ? 0.6 * X[i + (std::size_t) n] : 0.0) + (p > 2 ? 0.5 * X[i] * X[i + (std::size_t) n * 2] : 0.0);
+        if (method == 3) y[i] = d.unif() < 1.0 / (1.0 + std::exp(-1.5 * eta)) ? 1.0 : 0.0;
+        else { y[i] = eta + 2.0 * d.unif() - 1.0; if (kind == 2) y[i] = std::floor(y[i] * 2.0 + 0.5) / 2.0; } }
+      for (const double* c : controls) for (int split = 1; split <= (method == 3 ? 2 : 1) && all; ++split) {
+        Params P; P.method = method; P.minsplit = c[0]; P.minbucket = c[1]; P.cp = c[2]; P.maxdepth = c[3]; P.split = split;
+        const int r = compare_one(X.data(), n, p, y.data(), P, variant, Xnew.data(), m);
+        if (r == 0) all = false; else if (r == 1) ++compared;
+      }
+    }
+    if (all && compared >= 100) return variant;
+  }
+  return -1;
+}
+
+}  // namespace
+
+int compare_one_public(const double* X, int n, int p, const double* y, const Params& P, int variant, const double* Xnew, int m) {
+  return compare_one(X, n, p, y, P, variant, Xnew, m);
+}
+
+int own_state(int method) {
+  int& st = own_states[method == 3 ? 1 : 0];
+  if (st == 0) st = decide(method);
+  return st;
+}
+
 }  // namespace rpt
+
+// How the trees of the "anova" and "class" methods are grown where no value is missing: 1 or 2 by the code here (which
+// of its two ways of rounding reproduces the installed rpart), -1 by rpart's routine. The first call makes the comparison.
+// [[Rcpp::export(.rpart_own_state_cpp)]]
+Rcpp::IntegerVector rpart_own_state_cpp() {
+  Rcpp::IntegerVector out = Rcpp::IntegerVector::create(rpt::own_state(1), rpt::own_state(3));
+  out.names() = Rcpp::CharacterVector::create("anova", "class");
+  return out;
+}
 
 namespace {
 rpt::Params params_from(const Rcpp::List& L) {
@@ -123,6 +239,7 @@ rpt::Params params_from(const Rcpp::List& L) {
   P.usesurrogate = Rcpp::as<double>(L["usesurrogate"]); P.surrogatestyle = Rcpp::as<double>(L["surrogatestyle"]); P.maxdepth = Rcpp::as<double>(L["maxdepth"]);
   P.split = Rcpp::as<int>(L["split"]);
   if (L.containsElementNamed("skip_search")) P.skip_search = Rcpp::as<bool>(L["skip_search"]);
+  if (L.containsElementNamed("own")) P.own = Rcpp::as<bool>(L["own"]);
   return P;
 }
 }  // namespace
@@ -144,13 +261,19 @@ Rcpp::List rpart_run_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericVector
   rpt::Params P = params_from(params); const int n = X.nrow(), p = X.ncol();
   const bool complete = !rpt::any_missing(X.begin(), (std::size_t) n * p);        // every fold trains on and predicts rows of X
   Rcpp::NumericVector pred(n, NA_REAL); int no_pred = 0;
+  // the folds share one sort of each predictor without ties (and so do the runs of the same rows)
+  const rpt::BlockSort* bs = complete && P.own && P.skip_search ? rpt::block_sort(X.begin(), n, p) : nullptr;
+  std::vector<int> presorted, scratch; std::vector<unsigned char> have;
   for (int k = 1; k <= K; ++k) {
     std::vector<int> tr, te; for (int i = 0; i < n; ++i) { if (folds[i] == k) te.push_back(i); else tr.push_back(i); }
     if (te.empty()) continue;
     std::vector<double> Xt((std::size_t) tr.size() * p), yt(tr.size()), Xe((std::size_t) te.size() * p);
     for (int j = 0; j < p; ++j) { for (std::size_t r = 0; r < tr.size(); ++r) Xt[r + tr.size() * j] = X(tr[r], j); for (std::size_t r = 0; r < te.size(); ++r) Xe[r + te.size() * j] = X(te[r], j); }
     for (std::size_t r = 0; r < tr.size(); ++r) yt[r] = y[tr[r]];
-    rpt::Tree t = rpt::fit(Xt.data(), tr.size(), p, yt.data(), P, complete);
+    rpt::SortHint hint{nullptr, nullptr};
+    const bool hinted = bs && rpt::sort_hint(*bs, tr.data(), (int) tr.size(), presorted, have, scratch);
+    if (hinted) { hint.presorted = presorted.data(); hint.have = have.data(); }
+    rpt::Tree t = rpt::fit(Xt.data(), tr.size(), p, yt.data(), P, complete, hinted ? &hint : nullptr);
     if (!t.ok) { ++no_pred; continue; }
     std::vector<double> pr(te.size());
     if (!rpt::predict(t, Xe.data(), te.size(), te.size(), p, pr.data())) { ++no_pred; continue; }
@@ -160,4 +283,11 @@ Rcpp::List rpart_run_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericVector
   }
   return Rcpp::List::create(Rcpp::Named("p") = pred, Rcpp::Named("n_no_pred") = no_pred, Rcpp::Named("n_rank_deficient") = 0,
                             Rcpp::Named("n_not_converged") = 0, Rcpp::Named("n_warn") = 0);
+}
+
+// rpart's routine against the tree-growing code here on the given data (tests): 1 the same tree, node for node and bit
+// for bit, and the same predictions for newx; 0 not the same; -1 no comparison
+// [[Rcpp::export(.rpart_own_compare_cpp)]]
+int rpart_own_compare_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericVector& y, const Rcpp::List& params, const Rcpp::NumericMatrix& newx, int variant) {
+  return rpt::compare_one_public(X.begin(), X.nrow(), X.ncol(), y.begin(), params_from(params), variant, newx.begin(), newx.nrow());
 }
