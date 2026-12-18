@@ -158,3 +158,44 @@ test_that("ranger forests are refit by rangerfast when it grows the installed ra
     expect_identical(a$full$est, b$full$est); expect_identical(a$sweeps[[1]]$est, b$sweeps[[1]]$est); expect_identical(a$synthetic$full_est, b$synthetic$full_est)
   }
 })
+
+test_that("a forest's folds in one call of rangerfast's ranger_folds() give the runs of the fold-by-fold calls", {
+  skip_if_not_installed("ranger"); skip_if_not_installed("rangerfast")
+  rep <- utils::packageDescription("rangerfast")[["Config/rangerfast/reproduces"]]
+  skip_if(is.null(rep) || !identical(as.character(utils::packageVersion("ranger")), rep))
+  skip_if(!exists("ranger_folds", envir = asNamespace("rangerfast"), inherits = FALSE))
+  set.seed(6); n <- 120; df <- data.frame(a = rnorm(n), b = rnorm(n), c = rbinom(n, 1, 0.4))
+  df$y <- factor(rbinom(n, 1, plogis(df$a - df$c)), levels = 0:1); df$z <- df$a + df$b + rnorm(n)
+  both <- function(expr) { e <- substitute(expr); pf <- parent.frame()
+    set.seed(1); a <- eval(e, pf); ra <- .Random.seed
+    op <- options(cvvar.ranger_folds = FALSE); on.exit(options(op)); set.seed(1); b <- eval(e, pf); rb <- .Random.seed
+    list(a = a, b = b, same_rng = identical(ra, rb)) }
+  for (case in list(list(f = y ~ a + b + c, prob = TRUE), list(f = z ~ a + b + c, prob = FALSE))) {
+    y <- df[[all.vars(case$f)[1]]]; X <- df[, c("a", "b", "c")]; mt <- if (case$prob) c("brier", "auc") else "mse"
+    fit <- ranger::ranger(case$f, data = df, probability = case$prob, num.trees = 40, min.node.size = 5)
+    m <- as_cv_model(fit, df); expect_true(m$rangerfast); expect_true(is.function(m$cv_predict))
+    ## the one call is made, and gives a prediction for every row
+    p1 <- m$cv_predict(m$prepare(X), if (case$prob) as.numeric(y == "1") else y, rep(1:5, length.out = n), 9L)
+    expect_true(is.numeric(p1) && length(p1) == n && all(is.finite(p1)))
+    ## one run of the procedure: the estimates, and R's generator left in the same state
+    r <- both(cv_run(list(rf = m), X, y, cv_design(5L), mt, seed = 3L, model_seed = 9L)$est)
+    expect_identical(r$a, r$b); expect_true(r$same_rng)
+    ## HAVEN's runs, the forest alone and beside models that run in C++
+    lmfit <- if (case$prob) glm(case$f, binomial, df) else lm(case$f, df)
+    for (ms in list(list(rf = m), list(lin = as_cv_model(lmfit, df), rf = m))) {
+      h <- both(haven_runs(ms, X, y, design = cv_design(5L), metric = mt, R = 3L, B = 4L, RQ = 4L, seed = 5L))
+      for (f in c("est", "est_runs", "s2", "run_contrib", "contrib")) expect_identical(h$a$sweeps[[1]][[f]], h$b$sweeps[[1]][[f]])
+      expect_identical(h$a$full$est, h$b$full$est)
+      expect_identical(h$a$synthetic[c("full_est", "half_est", "full_est_runs", "half_est_runs")], h$b$synthetic[c("full_est", "half_est", "full_est_runs", "half_est_runs")])
+    }
+    ## a forest ranger_folds() leaves to the separate calls (importance asked for): the same runs again
+    fit2 <- ranger::ranger(case$f, data = df, probability = case$prob, num.trees = 40, importance = "impurity")
+    r2 <- both(cv_run(list(rf = as_cv_model(fit2, df)), X, y, cv_design(5L), mt, seed = 3L, model_seed = 9L)$est)
+    expect_identical(r2$a, r2$b); expect_true(r2$same_rng)
+  }
+  ## a binary outcome with a fold whose training set has one class (no fit there): the same run
+  yb <- factor(c(rep(1, 6), rep(0, n - 6)), levels = 0:1); fo <- rep(1:5, length.out = n); fo[1:6] <- 1L
+  fit3 <- ranger::ranger(y ~ a + b + c, data = transform(df, y = yb), probability = TRUE, num.trees = 30)
+  r3 <- both(cv_run(list(rf = as_cv_model(fit3, transform(df, y = yb))), df[, c("a", "b", "c")], yb, cv_design(5L), "brier", folds = fo, seed = 3L, model_seed = 9L)$est)
+  expect_identical(r3$a, r3$b); expect_true(r3$same_rng)
+})

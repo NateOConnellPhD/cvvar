@@ -73,10 +73,18 @@
     r <- models[[l]]$run(xs[[l]], y, fr, K, model_seed); keep <- fr > 0L; P[keep, l] <- r$p[keep]
     for (j in colnames(cnt)) cnt[l, j] <- r[[j]]
   }
+  ## models fit fold by fold that have one call for all the folds of a run (a forest through rangerfast's
+  ## ranger_folds()): the predictions of the fold-by-fold calls, to the last bit. A NULL, an error, a warning or a
+  ## prediction that is not a finite number leaves the model to the fold-by-fold calls below, which count them.
+  batch <- logical(L); held <- fr > 0L
+  if (any(held)) for (l in which(!whole)) if (is.function(models[[l]]$cv_predict)) {
+    p <- tryCatch(withCallingHandlers(models[[l]]$cv_predict(xs[[l]], y, fr, model_seed), warning = function(w) stop(w)), error = function(e) NULL)
+    if (is.numeric(p) && length(p) == N && all(is.finite(p[held]))) { P[held, l] <- p[held]; batch[l] <- TRUE }
+  }
   for (k in which(!one)) {
     te <- which(folds == k); if (!length(te)) next
     tr <- which(folds != k)
-    for (l in which(!whole)) {
+    for (l in which(!whole & !batch)) {
       fp <- .fit_predict(models[[l]], xs[[l]], y, tr, te, model_seed)
       if (is.null(fp$p)) cnt[l, "n_no_pred"] <- cnt[l, "n_no_pred"] + 1L else P[te, l] <- fp$p
       cnt[l, "n_rank_deficient"] <- cnt[l, "n_rank_deficient"] + fp$rank_deficient
@@ -84,6 +92,8 @@
       cnt[l, "n_warn"] <- cnt[l, "n_warn"] + fp$n_warn
     }
   }
+  ## R's generator is left as the fold-by-fold calls leave it: in the state after the last call of the last such model
+  if (any(held) && any(!whole)) { ll <- max(which(!whole)); if (batch[ll] && is.function(models[[ll]]$cv_rng_end)) models[[ll]]$cv_rng_end(model_seed) }
   .score_run(P, y, folds, K, mn, metrics, binary, cnt, contrib)
 }
 

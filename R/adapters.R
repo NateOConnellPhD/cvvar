@@ -299,7 +299,7 @@ as_cv_model.ranger <- function(object, data, name = NULL, env = parent.frame(), 
   seed_user <- object$call$seed; if (!is.null(seed_user)) seed_user <- eval(seed_user, env)
   nt <- object$call$num.threads; nt <- if (is.null(nt)) 0L else as.integer(eval(nt, env))     # not given: every core (any count gives the same forest)
   m <- .ranger_model(cl, fp, oc, xy, seed_user, identical(object$treetype, "Probability estimation"), matrix_input = fast, threads = nt,
-                     predict_fun = if (is.null(rf)) NULL else rf$predict)
+                     predict_fun = if (is.null(rf)) NULL else rf$predict, folds_fun = if (is.null(rf)) NULL else rf$folds)
   m$name <- if (is.null(name)) "ranger" else name
   m$deterministic <- !is.null(seed_user); m$object <- object; m$rangerfast <- !is.null(rf)
   m
@@ -314,11 +314,13 @@ as_cv_model.ranger <- function(object, data, name = NULL, env = parent.frame(), 
   if (!suppressMessages(requireNamespace("rangerfast", quietly = TRUE))) return(NULL)
   rep <- utils::packageDescription("rangerfast")[["Config/rangerfast/reproduces"]]
   if (is.null(rep) || !identical(as.character(utils::packageVersion("ranger")), rep)) return(NULL)
-  list(fit = getExportedValue("rangerfast", "ranger"), predict = utils::getFromNamespace("predict.ranger", "rangerfast"))
+  ## ranger_folds() (rangerfast 0.18.0.9006 and later): the held-out predictions of every fold of a run in one call
+  list(fit = getExportedValue("rangerfast", "ranger"), predict = utils::getFromNamespace("predict.ranger", "rangerfast"),
+       folds = get0("ranger_folds", envir = asNamespace("rangerfast"), mode = "function", inherits = FALSE))
 }
 ## Threads: a forest grown from a seed is the same at any number of threads (tested), so the refits use the threads of
 ## the user's call when cvvar runs in this session and one thread inside cvvar's parallel workers.
-.ranger_model <- function(cl, fp, oc, xy, seed_user, prob, matrix_input = FALSE, threads = 1L, predict_fun = NULL) {
+.ranger_model <- function(cl, fp, oc, xy, seed_user, prob, matrix_input = FALSE, threads = 1L, predict_fun = NULL, folds_fun = NULL) {
   nt <- function() if (isTRUE(getOption("cvvar.worker"))) 1L else threads
   pr <- if (is.null(predict_fun)) stats::predict else predict_fun
   m <- cv_model(
@@ -334,6 +336,24 @@ as_cv_model.ranger <- function(object, data, name = NULL, env = parent.frame(), 
     prepare = if (matrix_input) function(X) { M <- as.matrix(X[, fp$vars, drop = FALSE]); storage.mode(M) <- "double"; M } else function(X) X[, fp$vars, drop = FALSE])
   m$outcome <- fp$outcome; m$vars <- fp$vars; m$seed_user <- seed_user; m$fast <- matrix_input
   if (matrix_input) m$prepare_num <- function(M, codec) .decode_numeric(codec, M, fp$vars)
+  ## All the folds of a run in one call of rangerfast's ranger_folds(): the forests ranger() grows fold by fold from
+  ## the same seed and the predictions predict() gives from them, to the last bit, without an R call per fold.
+  ## `fr` is the fold of each row, 0 for rows that are trained on and never held out. NULL when ranger_folds() leaves
+  ## the folds to the separate calls (it does whenever its arguments could differ between folds, and when ranger()
+  ## would warn or fail); the run is then fit fold by fold as before. options(cvvar.ranger_folds = FALSE) turns it off.
+  if (xy && is.function(folds_fun)) {
+    clf <- cl; clf[[1]] <- folds_fun
+    m$cv_predict <- function(x, y, fr, seed) {
+      if (isFALSE(getOption("cvvar.ranger_folds")) || !is.matrix(x)) return(NULL)
+      s <- if (is.null(seed_user)) seed else seed_user
+      p <- .eval_call(clf, x = x, y = .decode_outcome(oc, y), folds = fr, seed = s, num.threads = nt(), oob.error = FALSE)
+      if (is.null(p)) return(NULL)
+      if (prob) as.numeric(p[, as.character(oc$positive)]) else as.numeric(p)
+    }
+    ## the state of R's generator after the separate calls of a fold: the task seed is set, then predict() draws its
+    ## seed, one uniform number
+    m$cv_rng_end <- function(seed) { .set_task_seed(seed); stats::runif(1); invisible(NULL) }
+  }
   m
 }
 
