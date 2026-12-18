@@ -244,7 +244,10 @@ as_cv_model.rpart <- function(object, data, name = NULL, env = parent.frame(), .
   ct <- object$control
   need <- c("minsplit", "minbucket", "cp", "maxcompete", "maxsurrogate", "usesurrogate", "surrogatestyle", "maxdepth")
   if (!all(need %in% names(ct)) || !all(vapply(ct[need], function(v) is.numeric(v) && length(v) == 1L && is.finite(v), TRUE))) return(NULL)
-  c(list(method = if (meth == "class") 3L else 1L, split = as.integer(split)), lapply(ct[need], as.numeric))
+  ## skip_search: rpart's searches for surrogate and competitor splits are left out where no row has a missing value
+  ## (src/rpart_cpp.cpp); options(cvvar.rpart_skip_search = FALSE) keeps them
+  c(list(method = if (meth == "class") 3L else 1L, split = as.integer(split), skip_search = !isFALSE(getOption("cvvar.rpart_skip_search"))),
+    lapply(ct[need], as.numeric))
 }
 .rpart_cpp_model <- function(fp, P) {
   m <- cv_model(

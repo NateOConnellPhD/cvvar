@@ -4,6 +4,11 @@
 // C_pred_rpart), so that a refit is the user's rpart on every platform, however that rpart was compiled.
 // The internal cross-validation (xval) is skipped: it never changes the tree or its predictions (tested), only the
 // cp table's cross-validated error, which prediction does not use.
+// Where no row has a missing value, in the rows the tree is grown from or in the rows it predicts, the searches for
+// surrogate and competitor splits are skipped too (maxsurrogate = maxcompete = 0 in the call): a surrogate split is
+// used only for a row whose value of the splitting variable is missing, and competitor splits are only listed, so
+// the tree's splits, its node values and its predictions are the same (tested), in about a third less time on a few
+// hundred rows. options(cvvar.rpart_skip_search = FALSE), set before the model is built, keeps the searches.
 
 #include "no_fma.h"
 #include <Rcpp.h>
@@ -36,12 +41,15 @@ SEXP safe_call(CallData& c) { return R_tryCatchError(body, &c, on_error, nullptr
 
 }  // namespace
 
-Tree fit(const double* X, int n, int p, const double* y, const Params& P) {
+bool any_missing(const double* x, std::size_t len) { for (std::size_t i = 0; i < len; ++i) if (ISNAN(x[i])) return true; return false; }
+
+Tree fit(const double* X, int n, int p, const double* y, const Params& P, bool no_missing) {
   Tree t; t.ok = false;
+  const bool skip = P.skip_search && no_missing;
   const void* vmax = vmaxget();                      // rpart's R_alloc memory is released after each fit
   Rcpp::IntegerVector ncat(p, 0), method = Rcpp::IntegerVector::create(P.method), xvals = Rcpp::IntegerVector::create(0),
                       xgrp = Rcpp::IntegerVector::create(0), ny = Rcpp::IntegerVector::create(1);
-  Rcpp::NumericVector opt = Rcpp::NumericVector::create(P.minsplit, P.minbucket, P.cp, P.maxcompete, P.maxsurrogate, P.usesurrogate,
+  Rcpp::NumericVector opt = Rcpp::NumericVector::create(P.minsplit, P.minbucket, P.cp, skip ? 0.0 : P.maxcompete, skip ? 0.0 : P.maxsurrogate, P.usesurrogate,
                                                         P.surrogatestyle, P.maxdepth, 0.0);
   Rcpp::NumericVector parms, ymat(n), wt(n, 1.0), cost(p, 1.0);
   double c1 = 0, c2 = 0, pr1 = 0, pr2 = 0;
@@ -114,6 +122,7 @@ rpt::Params params_from(const Rcpp::List& L) {
   P.cp = Rcpp::as<double>(L["cp"]); P.maxcompete = Rcpp::as<double>(L["maxcompete"]); P.maxsurrogate = Rcpp::as<double>(L["maxsurrogate"]);
   P.usesurrogate = Rcpp::as<double>(L["usesurrogate"]); P.surrogatestyle = Rcpp::as<double>(L["surrogatestyle"]); P.maxdepth = Rcpp::as<double>(L["maxdepth"]);
   P.split = Rcpp::as<int>(L["split"]);
+  if (L.containsElementNamed("skip_search")) P.skip_search = Rcpp::as<bool>(L["skip_search"]);
   return P;
 }
 }  // namespace
@@ -121,7 +130,8 @@ rpt::Params params_from(const Rcpp::List& L) {
 // One fit and its predictions for newx (for the cv_model's fit/predict pair: the fit is kept as an external tree).
 // [[Rcpp::export(.rpart_fit_predict_cpp)]]
 Rcpp::NumericVector rpart_fit_predict_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericVector& y, const Rcpp::List& params, const Rcpp::NumericMatrix& newx) {
-  rpt::Tree t = rpt::fit(X.begin(), X.nrow(), X.ncol(), y.begin(), params_from(params));
+  const bool complete = !rpt::any_missing(X.begin(), (std::size_t) X.nrow() * X.ncol()) && !rpt::any_missing(newx.begin(), (std::size_t) newx.nrow() * newx.ncol());
+  rpt::Tree t = rpt::fit(X.begin(), X.nrow(), X.ncol(), y.begin(), params_from(params), complete);
   Rcpp::NumericVector out(newx.nrow(), NA_REAL);
   if (!t.ok) return Rcpp::NumericVector(0);
   rpt::predict(t, newx.begin(), newx.nrow(), newx.nrow(), newx.ncol(), out.begin());
@@ -132,6 +142,7 @@ Rcpp::NumericVector rpart_fit_predict_cpp(const Rcpp::NumericMatrix& X, const Rc
 // [[Rcpp::export(.rpart_run_cpp)]]
 Rcpp::List rpart_run_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericVector& y, const Rcpp::IntegerVector& folds, int K, const Rcpp::List& params) {
   rpt::Params P = params_from(params); const int n = X.nrow(), p = X.ncol();
+  const bool complete = !rpt::any_missing(X.begin(), (std::size_t) n * p);        // every fold trains on and predicts rows of X
   Rcpp::NumericVector pred(n, NA_REAL); int no_pred = 0;
   for (int k = 1; k <= K; ++k) {
     std::vector<int> tr, te; for (int i = 0; i < n; ++i) { if (folds[i] == k) te.push_back(i); else tr.push_back(i); }
@@ -139,7 +150,7 @@ Rcpp::List rpart_run_cpp(const Rcpp::NumericMatrix& X, const Rcpp::NumericVector
     std::vector<double> Xt((std::size_t) tr.size() * p), yt(tr.size()), Xe((std::size_t) te.size() * p);
     for (int j = 0; j < p; ++j) { for (std::size_t r = 0; r < tr.size(); ++r) Xt[r + tr.size() * j] = X(tr[r], j); for (std::size_t r = 0; r < te.size(); ++r) Xe[r + te.size() * j] = X(te[r], j); }
     for (std::size_t r = 0; r < tr.size(); ++r) yt[r] = y[tr[r]];
-    rpt::Tree t = rpt::fit(Xt.data(), tr.size(), p, yt.data(), P);
+    rpt::Tree t = rpt::fit(Xt.data(), tr.size(), p, yt.data(), P, complete);
     if (!t.ok) { ++no_pred; continue; }
     std::vector<double> pr(te.size());
     if (!rpt::predict(t, Xe.data(), te.size(), te.size(), p, pr.data())) { ++no_pred; continue; }

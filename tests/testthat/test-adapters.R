@@ -142,6 +142,36 @@ test_that("rpart refits in C++ are rpart's, bit for bit", {
   }
 })
 
+test_that("rpart refits without the surrogate and competitor searches give the same trees where no value is missing", {
+  skip_if_not_installed("rpart")
+  fpc <- cvvar:::.rpart_fit_predict_cpp; runc <- cvvar:::.rpart_run_cpp
+  for (meth in c(3L, 1L)) for (n in c(60L, 300L)) for (s in 1:3) {
+    set.seed(100L * s + n); p <- 6L; X <- matrix(rnorm(n * p), n, p, dimnames = list(NULL, paste0("x", 1:p))); if (s == 3L) X[, 1] <- round(X[, 1])
+    y <- if (meth == 3L) as.numeric(rbinom(n, 1, plogis(X[, 1] - X[, 2]))) else X[, 1] - X[, 2] + rnorm(n)
+    par <- function(skip) list(method = meth, split = 1L, skip_search = skip, minsplit = 10, minbucket = 3, cp = 0.001, maxcompete = 4, maxsurrogate = 5,
+                               usesurrogate = 2, surrogatestyle = 0, maxdepth = 30)
+    tr <- sample(n, floor(0.8 * n))
+    a <- fpc(X[tr, ], y[tr], par(TRUE), X[-tr, ]); expect_identical(a, fpc(X[tr, ], y[tr], par(FALSE), X[-tr, ]))
+    ## and rpart's own predictions
+    d <- data.frame(X, y = if (meth == 3L) factor(y, levels = 0:1) else y)
+    f <- rpart::rpart(y ~ ., data = d[tr, ], method = if (meth == 3L) "class" else "anova", control = rpart::rpart.control(minsplit = 10, minbucket = 3, cp = 0.001, xval = 0))
+    pr <- stats::predict(f, d[-tr, ]); expect_identical(as.numeric(a), as.numeric(unname(if (meth == 3L) pr[, "1"] else pr)))
+    folds <- sample(rep(1:5, length.out = n)); expect_identical(runc(X, y, folds, 5L, par(TRUE)), runc(X, y, folds, 5L, par(FALSE)))
+    ## a missing value keeps the searches: rpart's predictions with its surrogates
+    Xn <- X; Xn[sample(n * p, 10)] <- NA; dn <- data.frame(Xn, y = d$y)
+    fn <- rpart::rpart(y ~ ., data = dn[tr, ], method = if (meth == 3L) "class" else "anova", control = rpart::rpart.control(minsplit = 10, minbucket = 3, cp = 0.001, xval = 0))
+    pn <- stats::predict(fn, dn[-tr, ]); expect_identical(as.numeric(fpc(Xn[tr, ], y[tr], par(TRUE), Xn[-tr, ])), as.numeric(unname(if (meth == 3L) pn[, "1"] else pn)))
+  }
+  ## through haven_runs(): the same runs with the searches kept
+  set.seed(8); n <- 120; df <- data.frame(a = rnorm(n), b = rnorm(n), c = rnorm(n)); df$y <- df$a - df$b + rnorm(n)
+  fit <- rpart::rpart(y ~ ., data = df, method = "anova", control = rpart::rpart.control(minsplit = 10, minbucket = 3, cp = 0.001, xval = 0))
+  go <- function(m) haven_runs(list(cart = m), df[, c("a", "b", "c")], df$y, design = cv_design(5L), metric = "mse", R = 2L, B = 4L, RQ = 4L, seed = 4L)
+  m1 <- as_cv_model(fit, df); op <- options(cvvar.rpart_skip_search = FALSE); m0 <- as_cv_model(fit, df); options(op)
+  expect_true(m1$rpart$skip_search); expect_false(m0$rpart$skip_search)
+  r1 <- go(m1); r0 <- go(m0)
+  expect_identical(r1$full$est, r0$full$est); expect_identical(r1$sweeps[[1]]$est_runs, r0$sweeps[[1]]$est_runs); expect_identical(r1$synthetic$full_est_runs, r0$synthetic$full_est_runs)
+})
+
 test_that("ranger forests are refit by rangerfast when it grows the installed ranger's forests, with the same runs", {
   skip_if_not_installed("ranger"); skip_if_not_installed("rangerfast")
   rep <- utils::packageDescription("rangerfast")[["Config/rangerfast/reproduces"]]
