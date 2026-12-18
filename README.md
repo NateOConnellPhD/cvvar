@@ -30,7 +30,7 @@ fit <- ranger::ranger(y ~ ., data = df, probability = TRUE)
 haven(fit, data = df, K = 10, R = 10, metric = "auc")
 ```
 
-`haven()` refits the model on every training set it needs: the `R` runs of K-fold CV on the data, which give the reported estimate, the half-sample splits and the synthetic datasets of its working model. Every argument of your fitting call is kept, and the model's own random numbers are held fixed, so runs differ only by their data and their partitions.
+The CV procedure is the one you ran: `R` runs of `K`-fold CV with independent partitions, reported as their mean, and the variance returned is the variance of that mean. `haven()` makes two runs of `K`-fold CV on each half of every half-sample split and on each synthetic dataset of its working model and its halves, refitting the model on every training set, and corrects the squares of their means by `(1/2 - 1/R)` times their sample variance, which gives the second moment of a mean of `R` runs. `aux_runs` sets the number of runs on each; `aux_runs = R` runs the whole procedure on each, with nothing corrected. Every argument of your fitting call is kept, and the model's own random numbers are held fixed, so runs differ only by their data and their partitions. The cost is proportional to `aux_runs`, not to `R`.
 
 Fitted objects of class `lm`, `glm`, `rpart`, `ranger` and `cv.glmnet` are refit from their calls. Any other model is given by how to fit it and how to predict from it:
 
@@ -53,7 +53,7 @@ haven(list(logistic = glm(y ~ ., family = binomial, data = df), forest = fit), d
 
 ## What is reported
 
-For each model and metric: the reported estimate (the mean of the `R` runs), its variance, the interval, the degrees of freedom of its critical value, whether the line was treated as one regime or two (models with null fits, such as a lasso that sometimes selects nothing), and the ratio of coefficients to training observations for an unpenalized regression. The variance is that of the estimate as reported: the variance the random partition adds is removed to the extent that the `R` repetitions removed it.
+For each model and metric: the reported estimate (the mean of the `R` runs), its variance, the interval, the degrees of freedom of its critical value, whether the line has a null run (a fold whose held-out predictions are constant, such as a lasso that selects nothing; such fits enter like any other), and the ratio of coefficients to training observations for an unpenalized regression. The variance is that of the estimate as reported, for the procedure as run: `5`-fold, `20 x 5`-fold or `13 x 7`-fold each get the variance of that procedure, because the half-sample statistic and the working model's ratio are those of that procedure. `split_noise` is the sample variance of the `R` runs on the data, the variance the random partition adds to one run; it is reported and is not used in the variance.
 
 ## Pieces
 

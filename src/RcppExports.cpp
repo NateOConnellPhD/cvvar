@@ -643,14 +643,16 @@ BEGIN_RCPP
 END_RCPP
 }
 // ratio_jack
-Rcpp::List ratio_jack(const Rcpp::NumericVector& Rs, const Rcpp::NumericMatrix& Bl);
-RcppExport SEXP _cvvar_ratio_jack(SEXP RsSEXP, SEXP BlSEXP) {
+Rcpp::List ratio_jack(const Rcpp::NumericVector& Rs, const Rcpp::NumericMatrix& Bl, const Rcpp::NumericVector& cF, const Rcpp::NumericVector& cB);
+RcppExport SEXP _cvvar_ratio_jack(SEXP RsSEXP, SEXP BlSEXP, SEXP cFSEXP, SEXP cBSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type Rs(RsSEXP);
     Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type Bl(BlSEXP);
-    rcpp_result_gen = Rcpp::wrap(ratio_jack(Rs, Bl));
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type cF(cFSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type cB(cBSEXP);
+    rcpp_result_gen = Rcpp::wrap(ratio_jack(Rs, Bl, cF, cB));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -695,19 +697,6 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type h(hSEXP);
     Rcpp::traits::input_parameter< int >::type n(nSEXP);
     rcpp_result_gen = Rcpp::wrap(lbar_cpp(C, P, B, h, n));
-    return rcpp_result_gen;
-END_RCPP
-}
-// gfun_cpp
-Rcpp::NumericVector gfun_cpp(const Rcpp::NumericMatrix& Cs, const Rcpp::NumericVector& fe, const Rcpp::IntegerVector& rows);
-RcppExport SEXP _cvvar_gfun_cpp(SEXP CsSEXP, SEXP feSEXP, SEXP rowsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix& >::type Cs(CsSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type fe(feSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type rows(rowsSEXP);
-    rcpp_result_gen = Rcpp::wrap(gfun_cpp(Cs, fe, rows));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -761,8 +750,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // score_line_cpp
-Rcpp::List score_line_cpp(const Rcpp::List& base, const Rcpp::NumericVector& fe_, const Rcpp::LogicalVector& fnull_, double nc, bool loo, int K, const Rcpp::NumericVector& H1_, const Rcpp::NumericVector& H2_, const Rcpp::LogicalVector& o1_, const Rcpp::LogicalVector& o2_, const Rcpp::NumericVector& s1, const Rcpp::NumericVector& s2, const Rcpp::NumericVector& Rs_, const Rcpp::NumericVector& S1_, const Rcpp::NumericVector& S2_, const Rcpp::LogicalVector& fn_, const Rcpp::LogicalVector& hn1_, const Rcpp::LogicalVector& hn2_, SEXP contrib, SEXP perms, const Rcpp::IntegerVector& obs_count, const Rcpp::NumericVector& obs_sum, const Rcpp::NumericVector& full_contrib, double at, double sg, const Rcpp::NumericVector& rng, double alpha);
-RcppExport SEXP _cvvar_score_line_cpp(SEXP baseSEXP, SEXP fe_SEXP, SEXP fnull_SEXP, SEXP ncSEXP, SEXP looSEXP, SEXP KSEXP, SEXP H1_SEXP, SEXP H2_SEXP, SEXP o1_SEXP, SEXP o2_SEXP, SEXP s1SEXP, SEXP s2SEXP, SEXP Rs_SEXP, SEXP S1_SEXP, SEXP S2_SEXP, SEXP fn_SEXP, SEXP hn1_SEXP, SEXP hn2_SEXP, SEXP contribSEXP, SEXP permsSEXP, SEXP obs_countSEXP, SEXP obs_sumSEXP, SEXP full_contribSEXP, SEXP atSEXP, SEXP sgSEXP, SEXP rngSEXP, SEXP alphaSEXP) {
+Rcpp::List score_line_cpp(const Rcpp::List& base, const Rcpp::NumericVector& fe_, const Rcpp::LogicalVector& fnull_, double nc, bool loo, int K, const Rcpp::NumericVector& H1_, const Rcpp::NumericVector& H2_, const Rcpp::LogicalVector& o1_, const Rcpp::LogicalVector& o2_, const Rcpp::NumericVector& s1, const Rcpp::NumericVector& s2, const Rcpp::NumericVector& Rs_, const Rcpp::NumericVector& S1_, const Rcpp::NumericVector& S2_, SEXP contrib, SEXP perms, const Rcpp::IntegerVector& obs_count, const Rcpp::NumericVector& obs_sum, double at, double sg, const Rcpp::NumericVector& rng, double alpha, const Rcpp::NumericVector& cw, const Rcpp::NumericVector& cF_, const Rcpp::NumericVector& cB_);
+RcppExport SEXP _cvvar_score_line_cpp(SEXP baseSEXP, SEXP fe_SEXP, SEXP fnull_SEXP, SEXP ncSEXP, SEXP looSEXP, SEXP KSEXP, SEXP H1_SEXP, SEXP H2_SEXP, SEXP o1_SEXP, SEXP o2_SEXP, SEXP s1SEXP, SEXP s2SEXP, SEXP Rs_SEXP, SEXP S1_SEXP, SEXP S2_SEXP, SEXP contribSEXP, SEXP permsSEXP, SEXP obs_countSEXP, SEXP obs_sumSEXP, SEXP atSEXP, SEXP sgSEXP, SEXP rngSEXP, SEXP alphaSEXP, SEXP cwSEXP, SEXP cF_SEXP, SEXP cB_SEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -781,19 +770,18 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type Rs_(Rs_SEXP);
     Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type S1_(S1_SEXP);
     Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type S2_(S2_SEXP);
-    Rcpp::traits::input_parameter< const Rcpp::LogicalVector& >::type fn_(fn_SEXP);
-    Rcpp::traits::input_parameter< const Rcpp::LogicalVector& >::type hn1_(hn1_SEXP);
-    Rcpp::traits::input_parameter< const Rcpp::LogicalVector& >::type hn2_(hn2_SEXP);
     Rcpp::traits::input_parameter< SEXP >::type contrib(contribSEXP);
     Rcpp::traits::input_parameter< SEXP >::type perms(permsSEXP);
     Rcpp::traits::input_parameter< const Rcpp::IntegerVector& >::type obs_count(obs_countSEXP);
     Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type obs_sum(obs_sumSEXP);
-    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type full_contrib(full_contribSEXP);
     Rcpp::traits::input_parameter< double >::type at(atSEXP);
     Rcpp::traits::input_parameter< double >::type sg(sgSEXP);
     Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type rng(rngSEXP);
     Rcpp::traits::input_parameter< double >::type alpha(alphaSEXP);
-    rcpp_result_gen = Rcpp::wrap(score_line_cpp(base, fe_, fnull_, nc, loo, K, H1_, H2_, o1_, o2_, s1, s2, Rs_, S1_, S2_, fn_, hn1_, hn2_, contrib, perms, obs_count, obs_sum, full_contrib, at, sg, rng, alpha));
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type cw(cwSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type cF_(cF_SEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type cB_(cB_SEXP);
+    rcpp_result_gen = Rcpp::wrap(score_line_cpp(base, fe_, fnull_, nc, loo, K, H1_, H2_, o1_, o2_, s1, s2, Rs_, S1_, S2_, contrib, perms, obs_count, obs_sum, at, sg, rng, alpha, cw, cF_, cB_));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1013,15 +1001,14 @@ static const R_CallMethodDef CallEntries[] = {
     {"_cvvar_rrng_draw_folds", (DL_FUNC) &_cvvar_rrng_draw_folds, 4},
     {"_cvvar_rrng_perms", (DL_FUNC) &_cvvar_rrng_perms, 3},
     {"_cvvar_rrng_norm", (DL_FUNC) &_cvvar_rrng_norm, 2},
-    {"_cvvar_ratio_jack", (DL_FUNC) &_cvvar_ratio_jack, 2},
+    {"_cvvar_ratio_jack", (DL_FUNC) &_cvvar_ratio_jack, 4},
     {"_cvvar_depth4_F_cpp", (DL_FUNC) &_cvvar_depth4_F_cpp, 3},
     {"_cvvar_depth4_mc_cpp", (DL_FUNC) &_cvvar_depth4_mc_cpp, 6},
     {"_cvvar_lbar_cpp", (DL_FUNC) &_cvvar_lbar_cpp, 5},
-    {"_cvvar_gfun_cpp", (DL_FUNC) &_cvvar_gfun_cpp, 3},
     {"_cvvar_regime_kappa_cpp", (DL_FUNC) &_cvvar_regime_kappa_cpp, 4},
     {"_cvvar_row_var_cpp", (DL_FUNC) &_cvvar_row_var_cpp, 1},
     {"_cvvar_interval_cpp", (DL_FUNC) &_cvvar_interval_cpp, 14},
-    {"_cvvar_score_line_cpp", (DL_FUNC) &_cvvar_score_line_cpp, 27},
+    {"_cvvar_score_line_cpp", (DL_FUNC) &_cvvar_score_line_cpp, 26},
     {"_cvvar_seed_hash", (DL_FUNC) &_cvvar_seed_hash, 5},
     {"_cvvar_task_seed_cpp", (DL_FUNC) &_cvvar_task_seed_cpp, 5},
     {"_cvvar_block_seeds_cpp", (DL_FUNC) &_cvvar_block_seeds_cpp, 5},

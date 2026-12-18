@@ -1,15 +1,25 @@
 ## =================================================================================================
 ## Tables of the simulation section of the HAVEN paper (O'Connell and Speiser, 2026, Efficient estimation of cross-validation variance),
 ## compiled from the dataset files and truth files in the output folder.
-## Every row is a cell, a model and a metric, and is reported on its own, never pooled.
+## Every row is a cell, a model, a metric and an estimator, and is reported on its own, never pooled.
+## The procedure of a model in a cell is R0 runs of K-fold CV (sim_R0()). V_{n,R0} and V_{h,R0} are the true variances
+## of that procedure at n and at the half. Estimators:
+##   two-run   two-repetition HAVEN: two runs on each half and synthetic dataset, squares corrected (every cell)
+##   direct    direct HAVEN: all R0 runs on each half and synthetic dataset (the models and sizes of sim_direct()),
+##             from the same fits as the two-run estimate on those datasets
+##   one run   leave-one-out: the procedure has one run, and the two coincide
 ## Quantities scored against the truth:
-##   variance ratio          V_HAVEN / V_{n,R0}
+##   variance ratio          V_HAVEN / V_{n,R0}: its mean, its median, the mean of its square root (the SE ratio) and
+##                           the relative root mean squared error of the variance estimate
 ##   coverage                of the target R by the interval, with both miss rates
 ##   interval variance ratio {(U - L) / (2 * 1.96)}^2 / V_{n,R0}
-##   scaling variance ratio  kappa-hat / kappa(P), and the naive (h / n) / kappa(P)
-##   HS                      (h / n) W through HAVEN's split-noise step, degrees of freedom and interval (cvvar:::.hs_line()):
+##   scaling variance ratio  kappa-hat / kappa(P) with kappa(P) = V_{n,R0} / V_{h,R0}, and the naive (h / n) / kappa(P)
+##   HS                      (h / n) W with HAVEN's degrees of freedom and interval (cvvar:::.hs_line()):
 ##                           coverage, miss rates and interval variance ratio next to HAVEN's, on the same datasets
 ##   true-variance interval  the reported estimate +- 1.96 sqrt(V_{n,R0})
+## A line with no variance (W or the working model's variance not positive, or an undefined run) is counted per row as
+## unavailable, with its reason; it is never dropped silently. null_runs marks a line with a null run (some fold with
+## constant held-out predictions) on the full data or on a half; such fits enter the estimate like any other.
 ## =================================================================================================
 
 SIM_Z <- stats::qnorm(0.975)
@@ -18,89 +28,125 @@ SIM_Z <- stats::qnorm(0.975)
 SIM_WM_Z <- 3
 SIM_NOTE <- "\u2020 at a selection threshold; working model at the null"
 
-## One line per dataset, model and metric. With rescore = TRUE every dataset is scored again from its stored runs with the
-## installed cvvar (haven_score() at the dataset's B and R_Q), instead of read from the lines stored when it ran; on
-## `workers` forked copies of this R session where the system has them (Mac, Linux), else in this session.
+## One line per dataset, model, metric and estimator. With rescore = TRUE every dataset is scored again from its stored
+## runs with the installed cvvar (haven_score() at the dataset's B and R_Q), instead of read from the lines stored when
+## it ran; on `workers` forked copies of this R session where the system has them (Mac, Linux), else in this session.
 sim_collect <- function(dir, rescore = FALSE, workers = 1L) {
   fs <- list.files(file.path(dir, "datasets"), pattern = "\\.rds$", full.names = TRUE)
   if (!length(fs)) return(NULL)
   truth <- new.env()
   one_file <- function(f) {
     x <- readRDS(f); key <- x$key
+    if (is.null(x$groups)) stop("The dataset file ", basename(f), " was made before cvvar 0.0.0.9004. Use a new output folder.", call. = FALSE)
     if (is.null(truth[[key]])) { tf <- sim_truth_file(dir, key); assign(key, if (file.exists(tf)) readRDS(tf) else NA, envir = truth) }
-    tr <- truth[[key]]; L <- x$haven$lines; det <- x$haven$details
-    if (rescore) { rr <- x$haven$runs; sc <- suppressWarnings(cvvar::haven_score(rr, B = if (is.null(x$haven$B)) rr$B else x$haven$B, RQ = if (is.null(x$haven$RQ)) rr$RQ else x$haven$RQ))
-      L <- sc$lines; det <- sc$details }
-    ## the working-model check (haven()'s wm_z), recomputed from the stored runs for files made before it existed
-    rr <- x$haven$runs; RQ <- if (is.null(x$haven$RQ)) dim(rr$synthetic$full_est)[1] else x$haven$RQ
-    wz <- if (!is.null(L$wm_z)) L$wm_z else vapply(seq_len(nrow(L)), function(i) cvvar:::.wm_check(L$estimate[i], rr$synthetic$full_est[seq_len(RQ), L$model[i], L$metric[i]])$z, 0)
-    edge <- rr$working_model$ridge$edge
-    nulls <- vapply(seq_len(nrow(L)), function(i) { r <- x$haven$runs; l <- L$model[i]; m <- L$metric[i]
-      any(r$full$null[, l, m] %in% TRUE) || any(r$sweeps[[1]]$null[, , l, m] %in% TRUE) }, TRUE)
-    d <- data.frame(key = key, arm = x$cell$arm, part = x$cell$part, n = x$cell$n, h = x$haven$runs$h, index = x$index, model = L$model, metric = L$metric,
-                    row = paste(key, L$model, L$metric), estimate = L$estimate, V = L$variance, lower = L$lower, upper = L$upper, df = L$df,
-                    regimes = L$regimes, exists = L$exists, withheld = if (is.null(L$withheld)) FALSE else L$withheld,
-                    reason = if (is.null(L$reason)) "" else L$reason, null_runs = nulls, kappa = L$kappa, coef_ratio = L$coef_ratio,
-                    hs = vapply(det, function(z) if (is.null(z$hs)) NA_real_ else z$hs, 0), minutes = x$minutes,
-                    template = L$model %in% x$full_data_fit_failed, wm_z = wz, ridge_null = identical(edge, "null"), stringsAsFactors = FALSE)
-    hsl <- lapply(det, function(z) cvvar:::.hs_line(x$haven$runs, z))
-    hsf <- function(f) vapply(hsl, function(z) if (is.null(z)) NA_real_ else z[[f]], 0)
-    d$hs <- hsf("variance"); d$hs_df <- hsf("df"); d$hs_lower <- hsf("lower"); d$hs_upper <- hsf("upper")
-    d$hs_scale <- vapply(hsl, function(z) if (is.null(z)) NA_character_ else z$scale, "")
-    if (is.list(tr)) {
-      ij <- cbind(d$model, d$metric)
-      d$truth_V <- tr$V_nR0[ij]; d$target <- tr$target[ij]; d$kappa_P <- tr$kappa_P[ij]
-    } else d$truth_V <- d$target <- d$kappa_P <- NA_real_
-    d
+    tr <- truth[[key]]
+    do.call(rbind, lapply(x$groups, function(g) {
+      rr <- g$haven$runs; edge <- rr$working_model$ridge$edge
+      if (is.list(tr) && !all(tr$R0[g$models] == g$R0)) stop("The truth file of ", key, " was made for other numbers of runs than its datasets. ",
+                                                              "Delete the folder `truth` (keep `truth_batches`) and run the driver again.", call. = FALSE)
+      sc <- function(L) if (rescore) suppressWarnings(cvvar::haven_score(rr, B = x$B, RQ = x$RQ, aux_runs = L)) else NULL
+      scores <- list()
+      scores[[if (g$R0 == 1L) "one run" else if (g$aux_runs > 2L) "direct" else "two-run"]] <- if (rescore) sc(NULL) else g$haven[c("lines", "details")]
+      if (g$aux_runs > 2L) scores[["two-run"]] <- if (rescore) sc(2L) else g$two_run[c("lines", "details")]
+      do.call(rbind, lapply(names(scores), function(est) {
+        L <- scores[[est]]$lines; det <- scores[[est]]$details
+        term <- function(nm) vapply(det, function(z) if (is.null(z$df_terms)) NA_real_ else z$df_terms[[nm]], 0)
+        d <- data.frame(key = key, arm = x$cell$arm, part = x$cell$part, n = x$cell$n, h = rr$h, index = x$index, model = L$model, metric = L$metric,
+                        estimator = est, R0 = g$R0, aux_runs = L$aux_runs, row = paste(key, L$model, L$metric), estimate = L$estimate, V = L$variance,
+                        lower = L$lower, upper = L$upper, df = L$df, scale = L$scale, exists = L$exists, reason = L$reason, null_runs = L$null_runs %in% TRUE,
+                        W = L$W, kappa = L$kappa, split_noise = L$split_noise, coef_ratio = L$coef_ratio,
+                        mc_W = term("monte_carlo_W"), mc_kappa = term("monte_carlo_kappa"), sampling = term("sampling_W"),
+                        minutes = x$minutes, group_minutes = g$minutes, template = L$model %in% x$full_data_fit_failed, wm_z = L$wm_z,
+                        ridge_null = identical(edge, "null"), stringsAsFactors = FALSE)
+        hsl <- lapply(det, function(z) cvvar:::.hs_line(rr, z))
+        hsf <- function(f) vapply(hsl, function(z) if (is.null(z)) NA_real_ else z[[f]], 0)
+        d$hs <- hsf("variance"); d$hs_df <- hsf("df"); d$hs_lower <- hsf("lower"); d$hs_upper <- hsf("upper")
+        d$hs_scale <- vapply(hsl, function(z) if (is.null(z)) NA_character_ else z$scale, "")
+        if (is.list(tr)) {
+          ij <- cbind(d$model, d$metric)
+          d$truth_V <- tr$V_nR0[ij]; d$target <- tr$target[ij]; d$kappa_P <- tr$kappa_P[ij]; d$truth_V1 <- tr$V_n[ij]; d$truth_N <- tr$N_n[ij]
+        } else d$truth_V <- d$target <- d$kappa_P <- d$truth_V1 <- d$truth_N <- NA_real_
+        d
+      }))
+    }))
   }
   out <- if (workers > 1L && .Platform$OS.type == "unix") {
     options(future.fork.enable = TRUE); old <- future::plan(future::multicore, workers = workers); on.exit(future::plan(old), add = TRUE)
     future.apply::future_lapply(fs, one_file, future.seed = NULL, future.chunk.size = 20L)
   } else lapply(fs, one_file)
-  do.call(rbind, out)
+  D <- do.call(rbind, out); rownames(D) <- NULL
+  D
 }
 
 ## chance that a row of d datasets shows coverage below 0.90 when the true coverage is 0.95
 sim_chance <- function(d) stats::pbinom(ceiling(0.9 * d) - 1, d, 0.95)
 
-## Per row: coverage, miss rates, variance ratios.
+## Per row and estimator: coverage, miss rates, variance ratios (mean, median, SE ratio, relative RMSE), degrees of
+## freedom, and the lines with no variance.
 sim_rows <- function(D, min_datasets = 1L) {
-  wh <- if (is.null(D$withheld)) integer(0) else tapply(D$withheld %in% TRUE, D$row, sum)      # datasets withheld per row
-  D <- D[D$exists & is.finite(D$truth_V) & D$truth_V > 0, , drop = FALSE]
-  sp <- split(D, D$row)
+  id <- paste(D$row, D$estimator, sep = " | ")
+  un <- tapply(!D$exists, id, sum)                                             # lines with no variance, per row and estimator
+  why <- tapply(seq_len(nrow(D)), id, function(i) { r <- D$reason[i][!D$exists[i]]; if (length(r)) names(sort(table(r), decreasing = TRUE))[1] else "" })
+  D <- D[D$exists & is.finite(D$truth_V) & D$truth_V > 0, , drop = FALSE]; id <- paste(D$row, D$estimator, sep = " | ")
+  sp <- split(D, factor(id, unique(id)))
   one <- function(x) {
     cover <- x$lower <= x$target & x$target <= x$upper
     tv <- abs(x$estimate - x$target) <= SIM_Z * sqrt(x$truth_V)
+    vr <- x$V / x$truth_V
     ivr <- ((x$upper - x$lower) / (2 * SIM_Z))^2 / x$truth_V
     hivr <- ((x$hs_upper - x$hs_lower) / (2 * SIM_Z))^2 / x$truth_V
-    data.frame(row = x$row[1], key = x$key[1], arm = x$arm[1], part = x$part[1], n = x$n[1], model = x$model[1], metric = x$metric[1],
+    data.frame(row = x$row[1], estimator = x$estimator[1], key = x$key[1], arm = x$arm[1], part = x$part[1], n = x$n[1], model = x$model[1], metric = x$metric[1],
+               R0 = x$R0[1], aux_runs = x$aux_runs[1], split_share = x$truth_N[1] / x$truth_V1[1],
                datasets = nrow(x), coverage = mean(cover), miss_low = mean(x$upper < x$target), miss_high = mean(x$lower > x$target),
-               vr_mean = mean(x$V / x$truth_V), vr_median = stats::median(x$V / x$truth_V), ivr_median = stats::median(ivr[is.finite(ivr)]),
+               vr_mean = mean(vr), vr_median = stats::median(vr), se_ratio_mean = mean(sqrt(vr)), rel_rmse = sqrt(mean((vr - 1)^2)),
+               ivr_median = stats::median(ivr[is.finite(ivr)]), df_mean = mean(x$df), df_median = stats::median(x$df),
                hs_vr_median = stats::median(x$hs / x$truth_V), true_var_coverage = mean(tv),
                hs_coverage = mean(x$hs_lower <= x$target & x$target <= x$hs_upper), hs_miss_low = mean(x$hs_upper < x$target),
                hs_miss_high = mean(x$hs_lower > x$target), hs_ivr_median = stats::median(hivr[is.finite(hivr)]),
                scaling_vr_median = stats::median(x$kappa / x$kappa_P), naive_scaling_vr = (x$h[1] / x$n[1]) / x$kappa_P[1],
-               two_regime_share = mean(x$regimes == "two"), null_share = mean(x$null_runs), template_datasets = sum(x$template), coef_ratio = x$coef_ratio[1],
+               null_share = mean(x$null_runs), template_datasets = sum(x$template), coef_ratio = x$coef_ratio[1],
                chance = sim_chance(nrow(x)), wm_flag_share = mean(is.finite(x$wm_z) & abs(x$wm_z) > SIM_WM_Z), ridge_null_share = mean(x$ridge_null),
                mark = if (any(is.finite(x$wm_z) & abs(x$wm_z) > SIM_WM_Z & x$ridge_null)) "\u2020" else "", stringsAsFactors = FALSE)
   }
-  if (!length(sp)) { z <- one(D)[0, , drop = FALSE]; z$withheld <- integer(0); return(z) }   # no line: a table of no rows, with every column
-  R <- do.call(rbind, lapply(sp, one))
-  R$withheld <- if (length(wh)) as.integer(wh[R$row]) else 0L; R$withheld[is.na(R$withheld)] <- 0L
+  if (!length(sp)) { z <- one(D)[0, , drop = FALSE]; z$unavailable <- integer(0); z$unavailable_reason <- character(0); return(z) }   # no line: a table of no rows, with every column
+  R <- do.call(rbind, lapply(sp, one)); k <- paste(R$row, R$estimator, sep = " | ")
+  R$unavailable <- as.integer(un[k]); R$unavailable_reason <- as.character(why[k]); rownames(R) <- NULL
   R[R$datasets >= min_datasets, , drop = FALSE]
 }
 
-## Coverage by scenario class. A line is one dataset of a row. A row enters
-## a subset when at least ten of its datasets fall in it.
+## Coverage and variance ratios by estimator and by whether the line has a null run. A line is one dataset of a row. A
+## row enters a subset when at least ten of its datasets fall in it. The ratios are averaged over the subset's rows.
 sim_table_scenarios <- function(D) {
   D <- D[D$exists & is.finite(D$truth_V) & D$truth_V > 0, , drop = FALSE]
-  cls <- list(`one-class, no null runs` = !D$null_runs, `two-class lines` = D$regimes == "two",
-              `one-class with null runs` = D$null_runs & D$regimes == "one", `all lines` = rep(TRUE, nrow(D)))
-  do.call(rbind, lapply(names(cls), function(nm) {
-    R <- sim_rows(D[cls[[nm]], , drop = FALSE], min_datasets = 10L)      # a subset with no row gives a row of 0 and NA
-    data.frame(subset = nm, rows = nrow(R), `HAVEN rows < 0.90` = sum(R$coverage < 0.9 - 1e-9), chance = round(sum(R$chance), 1),
-               `median interval VR` = round(stats::median(R$ivr_median), 3), `median VR` = round(stats::median(R$vr_median), 3),
-               `true-variance rows < 0.90` = sum(R$true_var_coverage < 0.9 - 1e-9), check.names = FALSE)
+  do.call(rbind, lapply(unique(D$estimator), function(est) {
+    De <- D[D$estimator == est, , drop = FALSE]
+    cls <- list(`no null runs` = !De$null_runs, `with null runs` = De$null_runs, `all lines` = rep(TRUE, nrow(De)))
+    do.call(rbind, lapply(names(cls), function(nm) {
+      R <- sim_rows(De[cls[[nm]], , drop = FALSE], min_datasets = 10L)      # a subset with no row gives a row of 0 and NA
+      data.frame(estimator = est, subset = nm, rows = nrow(R), `rows < 0.90` = sum(R$coverage < 0.9 - 1e-9), chance = round(sum(R$chance), 1),
+                 `mean coverage` = round(mean(R$coverage), 3), `mean VR` = round(mean(R$vr_mean), 3), `mean SE ratio` = round(mean(R$se_ratio_mean), 3),
+                 `median interval VR` = round(stats::median(R$ivr_median), 3), `true-variance rows < 0.90` = sum(R$true_var_coverage < 0.9 - 1e-9), check.names = FALSE)
+    }))
+  }))
+}
+
+## Direct HAVEN against two-repetition HAVEN, row by row, on the datasets where both have a variance: the same fits,
+## the first two runs of each half and synthetic dataset against all R0. Lines with no variance are counted for each.
+sim_table_paired <- function(D) {
+  both <- intersect(unique(D$row[D$estimator == "direct"]), unique(D$row[D$estimator == "two-run"]))
+  if (!length(both)) return(data.frame(note = "no row has both estimators"))
+  D <- D[D$row %in% both & is.finite(D$truth_V) & D$truth_V > 0, , drop = FALSE]
+  r3 <- function(v) round(v, 3)
+  do.call(rbind, lapply(split(D, factor(D$row, unique(D$row))), function(x) {
+    a <- x[x$estimator == "direct", ]; b <- x[x$estimator == "two-run", ]; b <- b[match(a$index, b$index), ]
+    ok <- a$exists & b$exists; if (!any(ok)) return(NULL)
+    st <- function(z) { vr <- z$V[ok] / z$truth_V[ok]; c(mean(vr), mean(sqrt(vr)), sqrt(mean((vr - 1)^2)), mean(z$lower[ok] <= z$target[ok] & z$target[ok] <= z$upper[ok]), stats::median(z$df[ok])) }
+    sa <- st(a); sb <- st(b)
+    data.frame(row = x$row[1], n = x$n[1], model = x$model[1], metric = x$metric[1], R0 = a$R0[1], split_share = r3(x$truth_N[1] / x$truth_V1[1]), datasets = sum(ok),
+               `direct mean VR` = r3(sa[1]), `two-run mean VR` = r3(sb[1]), `direct SE ratio` = r3(sa[2]), `two-run SE ratio` = r3(sb[2]),
+               `direct rel RMSE` = r3(sa[3]), `two-run rel RMSE` = r3(sb[3]), `direct coverage` = r3(sa[4]), `two-run coverage` = r3(sb[4]),
+               `direct median df` = round(sa[5], 1), `two-run median df` = round(sb[5], 1),
+               `direct unavailable` = sum(!a$exists), `two-run unavailable` = sum(!b$exists), check.names = FALSE, stringsAsFactors = FALSE)
   }))
 }
 

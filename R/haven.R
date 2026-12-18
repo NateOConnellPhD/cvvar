@@ -3,11 +3,15 @@
 #' The variance and interval of a cross-validation estimate, by HAVEN
 #'
 #' Give `haven()` a fitted model, or a list of them, and the data it was fit
-#' to. Each model is refit on every training set HAVEN needs: the `R` runs of
-#' K-fold CV on the data, the half-sample splits and the synthetic datasets of
-#' the working model, with the model's own random numbers held fixed. Models in
-#' a list share the runs' partitions, splits and synthetic data, and one
-#' working model.
+#' to. The CV procedure is the one you ran: `R` runs of `K`-fold CV with
+#' independent partitions, reported as their mean. The variance HAVEN returns is
+#' the variance of that estimate as reported, for that procedure. HAVEN runs
+#' `aux_runs` runs of `K`-fold CV (2 by default) on each half of every
+#' half-sample split and on each synthetic dataset of the working model and its
+#' halves, with the model's own random numbers held fixed, and corrects the
+#' squares of their means so that they are those of the mean of `R` runs. Its
+#' cost is proportional to `aux_runs`, not to `R`. Models in a list share the
+#' runs' partitions, splits and synthetic data, and one working model.
 #'
 #' Fitted objects of class `lm`, `glm`, `rpart`, `ranger` and `cv.glmnet` are
 #' refit from their calls ([as_cv_model()]); any other model can be given as a
@@ -17,8 +21,11 @@
 #' @param fit A fitted model, a [cv_model()], or a named list of either.
 #' @param data The data frame the models were fit to, with the outcome.
 #' @param K Number of folds. Ignored if `design` is given.
-#' @param R Number of runs of K-fold CV with independent partitions; the
-#'   reported estimate is their mean.
+#' @param R Number of runs of K-fold CV with independent partitions that make
+#'   up the CV procedure; the reported estimate is their mean.
+#' @param aux_runs Runs of K-fold CV on each half-sample and synthetic dataset:
+#'   2 by default when `R` is 2 or more; `aux_runs = R` runs the whole
+#'   procedure on each. See [haven_runs()].
 #' @param metric Metric names or [cv_metric()] objects. All built-in metrics of
 #'   the outcome's type by default.
 #' @param stratified Stratify the folds by class (binary outcome).
@@ -32,12 +39,16 @@
 #' @param seed,model_seed Seeds; see [haven_runs()].
 #' @param layers,S,depth,check Depth beyond 2; see [haven_runs()] and [haven_score()].
 #' @param keep_runs Keep the raw runs in the result.
+#' @param keep_first Number of half-sample splits whose runs keep every
+#'   observation's held-out contributions; see [haven_runs()].
 #' @param parallel `FALSE` (the default) runs in this R session, or under the
 #'   future plan you have set yourself. `TRUE` runs on every available core
 #'   for this call; a number runs on that many cores. The results do not
 #'   depend on the number of cores.
 #' @param partitions,fold_seed Partitions or fold seeds drawn by earlier code;
 #'   see [haven_runs()].
+#' @param working_model The working model of an earlier call on the same data
+#'   and seed (`$runs$working_model`), to skip fitting it again.
 #' @param outcome_type For a numeric outcome with more than two values, the
 #'   working model's outcome type: `"real"`, `"positive"` (every outcome
 #'   greater than 0; the working model is fitted to the log of the outcome)
@@ -64,7 +75,7 @@
 haven <- function(fit, data, K = 10L, R = 1L, metric = NULL, stratified = FALSE, design = NULL, outcome = NULL, alpha = 0.05,
                   B = 50L, RQ = 100L, wm = wm_haven(), seed = NULL, model_seed = NULL,
                   layers = NULL, S = NULL, depth = 2L, check = FALSE, keep_runs = FALSE, partitions = NULL, fold_seed = NULL, parallel = FALSE,
-                  outcome_type = NULL, ...) {
+                  outcome_type = NULL, aux_runs = NULL, keep_first = 50L, working_model = NULL, ...) {
   env <- parent.frame()
   .with_parallel(parallel)
   if (!is.data.frame(data)) stop("`data` must be the data frame the model was fit to.", call. = FALSE)
@@ -84,12 +95,13 @@ haven <- function(fit, data, K = 10L, R = 1L, metric = NULL, stratified = FALSE,
   if (is.null(design)) design <- cv_design(K, stratified = stratified)
   if (design$type == "loo") R <- 1L
 
-  runs <- haven_runs(models, X, y, design = design, metric = metric, R = R, B = B, RQ = RQ, layers = layers, S = S, wm = wm,
-                     seed = seed, model_seed = model_seed, partitions = partitions, fold_seed = fold_seed, outcome_type = outcome_type)
+  runs <- haven_runs(models, X, y, design = design, metric = metric, R = R, aux_runs = aux_runs, B = B, RQ = RQ, layers = layers, S = S, wm = wm,
+                     seed = seed, model_seed = model_seed, partitions = partitions, fold_seed = fold_seed, outcome_type = outcome_type,
+                     keep_first = keep_first, working_model = working_model)
   sc <- haven_score(runs, alpha = alpha, depth = depth, check = check)
   msg <- .wm_check_message(sc$details); if (!is.null(msg)) warning(msg, call. = FALSE)
   repro <- .reproduction_check(models, X, y, oc, runs$model_seed)
-  out <- list(lines = sc$lines, details = sc$details, design = design, R = R, B = B, RQ = RQ, alpha = alpha, n = nrow(data),
+  out <- list(lines = sc$lines, details = sc$details, design = design, R = R, aux_runs = runs$aux_runs, B = B, RQ = RQ, alpha = alpha, n = nrow(data),
               outcome = outs, seed = runs$seed, model_seed = runs$model_seed, reproduction = repro, seconds = runs$seconds,
               working_model = runs$working_model[c("calibration", "seconds")], version = runs$version,
               runs = if (keep_runs) runs else NULL)
@@ -118,10 +130,11 @@ haven <- function(fit, data, K = 10L, R = 1L, metric = NULL, stratified = FALSE,
 print.haven <- function(x, ...) {
   des <- x$design
   cat("HAVEN:", if (des$type == "loo") "leave-one-out" else sprintf("%d-fold CV%s, %d run%s", des$K, if (des$stratified) " (stratified)" else "", x$R, if (x$R > 1) "s" else ""),
-      sprintf("on n = %d; %d splits, %d synthetic datasets\n\n", x$n, x$B, x$RQ))
+      sprintf("on n = %d; %d splits, %d synthetic datasets%s\n\n", x$n, x$B, x$RQ,
+              if (isTRUE(x$R > 1)) sprintf(", %d run%s on each half and synthetic dataset", x$aux_runs, if (x$aux_runs > 1) "s" else "") else ""))
   L <- x$lines
   tab <- data.frame(model = L$model, metric = L$metric, estimate = signif(L$estimate, 5), se = signif(sqrt(L$variance), 4),
-                    lower = signif(L$lower, 5), upper = signif(L$upper, 5), df = round(L$df, 1), regimes = L$regimes, stringsAsFactors = FALSE)
+                    lower = signif(L$lower, 5), upper = signif(L$upper, 5), df = round(L$df, 1), null_runs = L$null_runs, stringsAsFactors = FALSE)
   names(tab)[5:6] <- paste0(c("lower ", "upper "), 100 * (1 - x$alpha), "%")
   print(tab, row.names = FALSE)
   bad <- L[!L$exists, , drop = FALSE]

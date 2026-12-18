@@ -25,6 +25,10 @@
 ## syn_split        base + 3200001 + i                      halves of synthetic dataset i (new)
 ## syn_half         base + 3400000 + 2 i + j                half j of synthetic dataset i (new)
 ## all others       seed_hash(base, code, i, j, k)          (new)
+##
+## The CV procedure is R runs of K-fold CV. On every block cvvar runs the procedure on (a half, a lower-layer block, a
+## synthetic dataset and its halves), run r > 1 draws its folds from the stage's seed above with the dataset seed
+## replaced by seed_hash(base, procedure_run, r); run 1 uses the dataset seed itself. See .run_base() in R/runs.R.
 
 .RNG_KIND <- c("Mersenne-Twister", "Inversion", "Rejection")
 
@@ -38,7 +42,7 @@ safe_seed <- function(x) {
 ## codes for hashed stages; append only, never renumber
 .SEED_CODES <- c(smooth_x = 1L, smooth_e = 2L, layer_perm = 3L, layer_block = 4L,
                  syn_layer_perm = 5L, syn_layer_block = 6L, mc_draws = 7L,
-                 full_folds = 8L, model = 9L, truth = 10L)
+                 full_folds = 8L, model = 9L, truth = 10L, procedure_run = 11L)
 
 #' Seed of one task
 #'

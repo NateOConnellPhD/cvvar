@@ -84,9 +84,21 @@ const char* KASE[4] = {"flat", "exact", "slow end", "fast end"};
 // jackknife over whole synthetic datasets, and each dataset's contribution e to log kappa-tilde with the common
 // denominator of kappa-tilde (Nate's ruling of December 8: the linearization of the estimator computed).
 // Rs: full-size estimates; Bl: RQ x Bk block estimates. Leave-one-out moments by exact downdating, O(RQ).
+//
+// With L runs of K-fold CV on each block of a procedure of R0 runs, an estimate is the mean of its L runs and its
+// square overstates the second moment of the mean of R0 runs by (1 / L - 1 / R0) times the split noise. cF[r] is that
+// correction for the full-size estimate of dataset r, (1 / L - 1 / R0) times the sample variance of its L runs, and
+// cB[r] the same averaged over the dataset's blocks. The numerator is A = var(Rs) - mean(cF) and the denominator
+// D = zeta Bk var(block means) + (1 - zeta) mean(within-dataset block variance) - mean(cB): the correction is the same
+// for both parts of the denominator, so it is taken off once. Empty cF and cB mean no correction (L = R0), and the
+// arithmetic is then that of the uncorrected ratio. The jackknife recomputes the weight, the moments and the
+// corrections without each dataset; it is not used (khat_raw is NA, jack_ok false) when some deletion leaves a
+// numerator or a denominator that is not positive.
 // [[Rcpp::export(.ratio_jack)]]
-Rcpp::List ratio_jack(const Rcpp::NumericVector& Rs, const Rcpp::NumericMatrix& Bl) {
+Rcpp::List ratio_jack(const Rcpp::NumericVector& Rs, const Rcpp::NumericMatrix& Bl, const Rcpp::NumericVector& cF,
+                      const Rcpp::NumericVector& cB) {
   const int n = Rs.size(), Bk = Bl.ncol(); const double dn = n;
+  const bool corr = cF.size() == n && cB.size() == n;
   std::vector<double> mk(n), swk(n);
   for (int r = 0; r < n; ++r) {
     double s = 0; for (int b = 0; b < Bk; ++b) s += Bl(r, b); double m = s / Bk; mk[r] = m;
@@ -95,28 +107,34 @@ Rcpp::List ratio_jack(const Rcpp::NumericVector& Rs, const Rcpp::NumericMatrix& 
   auto mean = [&](const std::vector<double>& v) { long double s = 0; for (double a : v) s += a; return (double) (s / v.size()); };
   std::vector<double> rs(Rs.begin(), Rs.end());
   double mR = mean(rs), mM = mean(mk), sW = 0; for (double a : swk) sW += a;
+  double scF = 0, scB = 0; if (corr) for (int r = 0; r < n; ++r) { scF += cF[r]; scB += cB[r]; }
   double SSR = 0, SSM = 0, SP = 0;
   for (int r = 0; r < n; ++r) { double a = rs[r] - mR, b = mk[r] - mM; SSR += a * a; SSM += b * b; SP += a * b; }
-  auto kt_of = [&](double ssr, double ssm, double sp, double sw, int nn, double& zeta, double& rho) {
+  // numerator num and denominator den over nn datasets with sums of corrections scf, scb
+  auto kt_of = [&](double ssr, double ssm, double sp, double sw, double scf, double scb, int nn, double& zeta, double& rho, double& num, double& den) {
     double s_star = ssr / (nn - 1), s_m = ssm / (nn - 1), s_w = sw / nn;
     rho = sp / std::sqrt(ssr * ssm); if (!std::isfinite(rho)) rho = 0;
     zeta = (1 + (Bk - 1) * rho * rho) / Bk;
-    double den = zeta * Bk * s_m + (1 - zeta) * s_w;
-    return s_star / den;
+    num = s_star; den = zeta * Bk * s_m + (1 - zeta) * s_w;
+    if (corr) { num -= scf / nn; den -= scb / nn; }
+    return num / den;
   };
-  double zeta, rho; double kt = kt_of(SSR, SSM, SP, sW, n, zeta, rho);
-  double s_star = SSR / (n - 1), s_m = SSM / (n - 1), s_w = sW / n, den = zeta * Bk * s_m + (1 - zeta) * s_w;
+  double zeta, rho, A, D; double kt = kt_of(SSR, SSM, SP, sW, scF, scB, n, zeta, rho, A, D);
+  double s_star = SSR / (n - 1), s_m = SSM / (n - 1), s_w = sW / n;
   Rcpp::NumericVector e(n), kj(n);
-  long double skj = 0;
+  long double skj = 0; bool jack_ok = true;
   for (int r = 0; r < n; ++r) {
     double a = rs[r] - mR, b = mk[r] - mM, f = dn / (dn - 1);
-    double z, rh; double k = kt_of(SSR - a * a * f, SSM - b * b * f, SP - a * b * f, sW - swk[r], n - 1, z, rh);
+    double z, rh, Ar, Dr;
+    double k = kt_of(SSR - a * a * f, SSM - b * b * f, SP - a * b * f, sW - swk[r], corr ? scF - cF[r] : 0.0, corr ? scB - cB[r] : 0.0, n - 1, z, rh, Ar, Dr);
     kj[r] = k; skj += k;
-    e[r] = a * a / s_star - (zeta * Bk * b * b + (1 - zeta) * swk[r]) / den;
+    if (corr && !(Ar > 0 && Dr > 0 && std::isfinite(k))) jack_ok = false;
+    e[r] = (a * a - (corr ? cF[r] : 0.0)) / A - (zeta * Bk * b * b + (1 - zeta) * swk[r] - (corr ? cB[r] : 0.0)) / D;
   }
-  double khat = dn * kt - (dn - 1) / dn * (double) skj;
+  double khat = jack_ok ? dn * kt - (dn - 1) / dn * (double) skj : NA_REAL;
   return Rcpp::List::create(Rcpp::Named("kt") = kt, Rcpp::Named("khat_raw") = khat, Rcpp::Named("e") = e, Rcpp::Named("zeta") = zeta,
-                            Rcpp::Named("rho") = rho, Rcpp::Named("s_star") = s_star, Rcpp::Named("s_m") = s_m, Rcpp::Named("s_w") = s_w);
+                            Rcpp::Named("rho") = rho, Rcpp::Named("s_star") = s_star, Rcpp::Named("s_m") = s_m, Rcpp::Named("s_w") = s_w,
+                            Rcpp::Named("A") = A, Rcpp::Named("D") = D, Rcpp::Named("jack_ok") = jack_ok, Rcpp::Named("deletions") = kj);
 }
 
 // [[Rcpp::export(.depth4_F_cpp)]]
@@ -156,20 +174,6 @@ Rcpp::NumericVector lbar_cpp(const Rcpp::NumericVector& C, const Rcpp::IntegerMa
   }
   Rcpp::NumericVector out(n); for (int i = 0; i < n; ++i) out[i] = c[i] > 0 ? s[i] / c[i] : NA_REAL;
   return out;
-}
-
-// g of the split-noise terms: for the runs `rows` (1-based), the sample covariance across runs of each observation's
-// contribution with the run's estimate. Cs: R0 x n contributions (already shifted to average to the run's estimate).
-// [[Rcpp::export(.gfun_cpp)]]
-Rcpp::NumericVector gfun_cpp(const Rcpp::NumericMatrix& Cs, const Rcpp::NumericVector& fe, const Rcpp::IntegerVector& rows) {
-  const int n = Cs.ncol(), k = rows.size(); double mf = 0; for (int r : rows) mf += fe[r - 1]; mf /= k;
-  Rcpp::NumericVector g(n);
-  for (int i = 0; i < n; ++i) {
-    double cb = 0; for (int r : rows) cb += Cs(r - 1, i); cb /= k;
-    double s = 0; for (int r : rows) s += (Cs(r - 1, i) - cb) * (fe[r - 1] - mf);
-    g[i] = s / (k - 1);
-  }
-  return g;
 }
 
 // Within-regime ratio of the two-regime line, var(Rs[full_j]) / var(hs[half_j]), and its jackknife over whole

@@ -37,8 +37,9 @@ runs and sharing one working model.}
 
 \item{metric}{Metric names or \code{\link[=cv_metric]{cv_metric()}} objects.}
 
-\item{R}{Number of runs of the procedure on the full data, with independent
-partitions; the reported estimate is their mean. 1 under leave-one-out.}
+\item{R}{Number of runs of K-fold CV, with independent partitions, that make
+up the CV procedure; the reported estimate is their mean, and the variance
+HAVEN returns is the variance of that mean. 1 under leave-one-out.}
 
 \item{B}{Number of half-sample splits.}
 
@@ -61,17 +62,32 @@ the full data, to use partitions already drawn.}
 \item{keep_first}{Number of top-layer sweeps whose runs keep every
 observation's held-out contributions.}
 
-\item{fold_seed}{Optional \verb{function(stage, N, i, j)} giving the seed of the
-fold draw of a run, or \code{NULL} to keep the default. \code{stage} is \code{"full"}
-(run \code{i}), \code{"half"} (split \code{i}, half \code{j}), \code{"layer"}, \code{"syn_full"}
-(synthetic dataset \code{i}), \code{"syn_half"} or \code{"syn_layer"}; \code{N} is the size of
-the run. Used to reproduce partitions drawn by earlier code.}
+\item{fold_seed}{Optional \verb{function(stage, N, i, j)} or
+\verb{function(stage, N, i, j, r)} giving the seed of the fold draw of a run,
+or \code{NULL} to keep the default. \code{stage} is \code{"full"} (run \code{i}), \code{"half"}
+(split \code{i}, half \code{j}), \code{"layer"}, \code{"syn_full"} (synthetic dataset \code{i}),
+\code{"syn_half"} or \code{"syn_layer"}; \code{N} is the size of the run; \code{r} is which of
+the procedure's \code{R} runs on that block it is. A function without \code{r} gives
+the seeds of the first of the \code{R} runs, and the others keep their
+defaults. Used to reproduce partitions drawn by earlier code.}
 
 \item{parallel}{\code{FALSE}, \code{TRUE} (every available core) or a number of cores;
 see \code{\link[=haven]{haven()}}.}
 
 \item{outcome_type}{\code{"real"}, \code{"positive"} or \code{"count"}; see \code{\link[=haven]{haven()}}.
 Drawn from R's generator when \code{NULL}.}
+
+\item{aux_runs}{Number of runs of K-fold CV, with independent partitions,
+made on each half of a split, each lower-layer block and each synthetic
+dataset and its halves. 2 by default when \code{R} is 2 or more: the squares of
+their means are corrected by \code{1 / aux_runs - 1 / R} times their sample
+variance, which gives the second moment of the mean of \code{R} runs without
+running all \code{R}. \code{aux_runs = R} runs the whole procedure on every block
+(nothing is corrected) at \code{R / 2} times the cost. 1 when \code{R} is 1.}
+
+\item{working_model}{The fitted working model of an earlier call on the same
+data, seed and \code{wm} (that call's \verb{$working_model}), to skip fitting and
+calibrating it again when several sets of models are run on one dataset.}
 }
 \value{
 An object of class \code{haven_runs}.

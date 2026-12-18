@@ -18,7 +18,7 @@
 }
 
 ## The working model's ratio at layer k (Section 6, step 2) over the datasets `ok`, with its jackknife: src/score.cpp.
-.layer_ratio <- function(Rs, Bl, Bk) .ratio_jack(Rs, matrix(Bl, length(Rs), Bk))
+.layer_ratio <- function(Rs, Bl, Bk) .ratio_jack(Rs, matrix(Bl, length(Rs), Bk), numeric(0), numeric(0))
 .layer_kappa <- function(Rs, Bl, Bk) { r <- .layer_ratio(Rs, Bl, Bk); c(r, list(khat = if (is.finite(r$khat_raw) && r$khat_raw > 0) r$khat_raw else r$kt)) }
 
 ## F(A; Gamma) of Section 6, step 5: src/score.cpp.
@@ -30,9 +30,8 @@
   if (!isTRUE(d$exists)) return(d)
   Sv <- c(B, if (is.null(S)) vapply(runs$sweeps[-1], `[[`, 1L, "sweeps") else rep_len(as.integer(S), nl - 1L))
   Sv <- pmin(Sv, vapply(runs$sweeps, `[[`, 1L, "sweeps"))
-  ## A line with a null run on the full data or on a half keeps its depth-2 scoring, whatever the depth asked for:
-  ## the regime treatment depth 2 gives it and every null-rate term of its degrees of freedom (ruled December 9).
-  ## The check skips such a line too.
+  ## A line with a null run on the full data or on a half keeps its depth-2 scoring, whatever the depth asked for
+  ## (ruled December 9). The check skips such a line too.
   nulls <- any(runs$full$null[, l, m] %in% TRUE) || any(runs$sweeps[[1]]$null[seq_len(B), , l, m] %in% TRUE)
   skip4 <- depth >= 4L && nulls
   ## a line left at depth 2 carries the note in depth_note and as depth$note, so that d$depth never partially
@@ -82,21 +81,18 @@
   if (depth >= 4L && !skip4 && !is.list(LV)) d$depth_note <- LV
   if (depth >= 4L && !skip4 && is.list(LV)) {
     Fr <- .depth4_F(A, Gam, x)
-    Vh <- max(Fr$F - d$N_hat, 0) + d$N_hat / d$R0
+    Vh <- Fr$F                                     # the layers hold the procedure as run: F is the variance of the reported estimate
     ## critical value: the Monte Carlo variance of F under N(0, Gamma), 4000 draws, seed fixed per dataset
     Lc <- tryCatch(t(chol(Gam)), error = function(e) { ee <- eigen(Gam, symmetric = TRUE); ee$vectors %*% diag(sqrt(pmax(ee$values, 0)), need) })
     ## the draws of A + L z: rnorm() on the stream of the task seed, drawn in C++ (the session's generator is not touched)
     mcF <- .depth4_mc_cpp(A, Gam, x, task_seed(runs$seed, "mc_draws", match(l, runs$models), match(m, runs$metrics)), Lc) / Fr$F^2
     dt <- d$df_terms; s2 <- mcF + dt[["sampling_W"]]
-    a <- Fr$F / Vh; bb <- (1 - 1 / d$R0) * d$N_hat / Vh
-    s2H <- if (d$R0 >= 2L && d$N_hat > 0) a^2 * (s2 - dt[["sampling_W"]]) + bb^2 * dt[["v_N"]] / d$N_hat^2 +
-      max(a^2 * dt[["sampling_W"]] + (bb^2 * (if (is.finite(dt[["v_g"]])) dt[["v_g"]] else 0) - 2 * a * bb * dt[["c_hat"]]) / runs$n, 0) else s2
-    nu <- max(1, 2 / s2H)
+    nu <- max(1, 2 / s2)
     ## the reported interval with the depth-4 variance and degrees of freedom
     d4 <- d; d4$V_haven <- Vh; d4$df <- nu
-    H <- runs$sweeps[[1]]$est[seq_len(B), , l, m, drop = FALSE]
-    d4 <- .interval_line(runs, l, m, d4, B, H[, 1, 1, 1], H[, 2, 1, 1], d$W, nulls, alpha)     # nulls is FALSE here
-    out$depth4 <- list(V_one = Fr$F, case = Fr$case, delta = Fr$delta, misfit = Fr$misfit, monte_carlo = mcF, V_haven = Vh, df = nu,
+    x <- .line_inputs(runs, l, m, B, 1L, d$aux_runs)
+    d4 <- .interval_line(runs, m, d4, x$H, x$s2, d$W, FALSE, alpha)
+    out$depth4 <- list(case = Fr$case, delta = Fr$delta, misfit = Fr$misfit, monte_carlo = mcF, V_haven = Vh, df = nu,
                        lower = d4$lower, upper = d4$upper, scale = d4$scale, theta = d4$theta)
   }
   d$depth <- out

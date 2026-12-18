@@ -30,7 +30,7 @@ inline int safe_seed(double x) {
   return (int) (z + 1);
 }
 // stage codes of the hashed stages (R/seeds.R .SEED_CODES)
-enum Hashed { SMOOTH_X = 1, SMOOTH_E = 2, LAYER_PERM = 3, LAYER_BLOCK = 4, SYN_LAYER_PERM = 5, SYN_LAYER_BLOCK = 6, MC_DRAWS = 7, FULL_FOLDS = 8, MODEL = 9, TRUTH = 10 };
+enum Hashed { SMOOTH_X = 1, SMOOTH_E = 2, LAYER_PERM = 3, LAYER_BLOCK = 4, SYN_LAYER_PERM = 5, SYN_LAYER_BLOCK = 6, MC_DRAWS = 7, FULL_FOLDS = 8, MODEL = 9, TRUTH = 10, PROCEDURE_RUN = 11 };
 // task_seed(base, stage, i, j, k); returns NA_INTEGER-like -1 for an unknown stage
 inline int task(double b, const std::string& stage, double i = 0, double j = 0, double k = 0) {
   if (stage == "split_perm") return safe_seed(b + 700001);
@@ -46,7 +46,7 @@ inline int task(double b, const std::string& stage, double i = 0, double j = 0, 
   if (stage == "syn_split") return safe_seed(b + 3200001 + i);
   if (stage == "syn_half") return safe_seed(b + 3400000 + 2 * i + j);
   int code = stage == "smooth_x" ? 1 : stage == "smooth_e" ? 2 : stage == "layer_perm" ? 3 : stage == "layer_block" ? 4 : stage == "syn_layer_perm" ? 5 :
-             stage == "syn_layer_block" ? 6 : stage == "mc_draws" ? 7 : stage == "full_folds" ? 8 : stage == "model" ? 9 : stage == "truth" ? 10 : -1;
+             stage == "syn_layer_block" ? 6 : stage == "mc_draws" ? 7 : stage == "full_folds" ? 8 : stage == "model" ? 9 : stage == "truth" ? 10 : stage == "procedure_run" ? 11 : -1;
   if (code < 0) return -1;
   return hash(b, code, i, j, k);
 }

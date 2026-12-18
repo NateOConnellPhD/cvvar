@@ -27,7 +27,7 @@ Every run, truth file and table is written to one output folder. It is `cvvar_si
 options(cvvar.sim_dir = "path/to/output")
 ```
 
-The drivers run in parallel on all cores but one, through `future`, and they are resumable: each finished dataset and truth batch is stored in a file of its own, so sourcing a driver again continues where it stopped.
+The drivers run in parallel on all cores but one, through `future` (forked copies of the R session on Mac and Linux, separate R sessions on Windows), and they are resumable: each finished dataset and truth batch is stored in a file of its own, so sourcing a driver again continues where it stopped. The main grid can be split over machines, one grid each, with `options(cvvar.sim_parts = "binary")` or `"continuous"` set before the driver is sourced.
 
 ## The code
 
@@ -61,28 +61,32 @@ ds   <- sim_dataset(cell, index = 1)
 fits <- sim_fit_models(ds$df, cell$part, cell$models)    # glm, cv.glmnet, 7-NN, rpart, ranger
 fits <- sapply(names(fits), function(m) sim_as_model(fits[[m]], ds$df, m), simplify = FALSE)
 
-hv <- haven(fits, ds$df, design = sim_design(cell), R = sim_R0(cell), metric = sim_metrics(cell$part),
-            B = 50, RQ = 100, seed = ds$seed, model_seed = SIM_MODEL_SEED,
+g  <- sim_groups(cell)[[1]]     # models with the same procedure (R0 runs) and the same number of runs on each half
+hv <- haven(fits[g$models], ds$df, design = sim_design(cell), R = g$R0, aux_runs = g$aux_runs, metric = sim_metrics(cell$part),
+            B = 100, RQ = 50, seed = ds$seed, model_seed = SIM_MODEL_SEED,
             partitions = if (is.null(ds$folds)) NULL else list(ds$folds),
-            fold_seed = sim_fold_seed(cell), outcome = "y")
+            fold_seed = sim_fold_seed(cell), outcome = "y", keep_runs = TRUE, keep_first = 100)
 hv
+haven_score(hv$runs, aux_runs = 2)   # the two-run estimate from the same fits, when the group made all R0 runs
 ```
 
 The models are logistic or linear regression, the lasso by `cv.glmnet` with three inner folds predicted at `lambda.min`, the seven-nearest-neighbor rule as a `cv_model`, a tree by `rpart` and a probability forest of 150 trees by `ranger`. cvvar's refits of the lasso stop its paths 20 penalties past the CV minimum (see `?as_cv_model`).
 
 ## The truth
 
-For each cell, the truth is computed by `cv_run()` on independent datasets of the population: the variance of one run at `n` and at the half, the split noise from pairs of runs with independent partitions, and the target, the mean of one run. The variance of the reported estimate, the mean of 20 runs, is `V_n - (19/20) N_n`.
+The procedure of a model in a cell is `R0` runs of five-fold CV, reported as their mean: 20 runs, except 10 at `n` of 500 or more for every model but the tree, which reports 20 at every `n` (`sim_R0()`). For each cell, the truth is computed by `cv_run()` on independent datasets of the population: the variance of one run at `n` and at the half, the split noise at `n` and at the half from pairs of runs with independent partitions, and the target, the mean of one run. The variance of the procedure, the mean of `R0` runs, is `V_n - (1 - 1/R0) N_n` at `n` and `V_h - (1 - 1/R0) N_h` at the half; the first is the variance HAVEN estimates, and their ratio is the true ratio its working model estimates. The truth file keeps `V_n` and `N_n`, so the variance of the procedure with any other number of runs follows from it.
 
 ## The main grid
 
-The 44 cells of each grid (binary and continuous), with 100 datasets each, and the cells outside the grid (complexity gap, leave-one-out, the lasso at `n = 1000` and `2000` with `1.2n` noise columns), with 50 datasets each. HAVEN uses 20 runs, 50 splits and 100 synthetic datasets. At the end the driver prints the tables of the simulation section and saves them with every line in `cvvar_main_grid_results.rds`.
+The 44 cells of each grid (binary and continuous), with 100 datasets each, and the cells outside the grid (complexity gap, leave-one-out, the lasso at `n = 1000` with 1200 noise columns), with 50 datasets each, at 100 half-sample splits and 50 synthetic datasets. Two-repetition HAVEN (two runs on each half and synthetic dataset) is evaluated for every model in every cell. Direct HAVEN (all `R0` runs on each) is evaluated as well for logistic and linear regression, the seven-nearest-neighbor rule and the tree at every `n`, and for the lasso and the forest at `n` below 250, from the same fits: the `R0` runs are made once, and the two-run estimate is scored from the first two. The rules are settings (`sim_design_settings()` in `jobs.R`), changed with `options(cvvar.sim_design = list(direct_below_n = 500L))` before the driver is sourced. Every dataset file keeps each run's estimate and null-fold count on the data, on each half and on each synthetic dataset and its halves, and each observation's contributions on each half for the first two runs, so other rules for null runs and other critical values can be scored from the files. At the end the driver prints the tables of the simulation section, by estimator, and saves them with every line in `cvvar_main_grid_results.rds`.
 
 ```{r}
 source(system.file("simulations", "main_grid.R", package = "cvvar"))
 ```
 
 ## The check of depth two
+
+This driver and the depth study below have not been updated to cvvar 0.0.0.9004 yet and stop with a message.
 
 The complexity-gap cells and the cells with twenty noise columns, run with a second layer at a quarter of the sample, on the same datasets as the main grid:
 

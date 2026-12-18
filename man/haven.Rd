@@ -38,8 +38,8 @@ haven(
 
 \item{K}{Number of folds. Ignored if \code{design} is given.}
 
-\item{R}{Number of runs of K-fold CV with independent partitions; the
-reported estimate is their mean.}
+\item{R}{Number of runs of K-fold CV with independent partitions that make
+up the CV procedure; the reported estimate is their mean.}
 
 \item{metric}{Metric names or \code{\link[=cv_metric]{cv_metric()}} objects. All built-in metrics of
 the outcome's type by default.}
@@ -82,6 +82,16 @@ negative binomial: count) and is \code{"real"} otherwise. It is never inferred
 from the values of the outcome. A binary outcome is detected as always.}
 
 \item{...}{Arguments passed to the adapters, e.g. \code{s} for \code{cv.glmnet}.}
+
+\item{aux_runs}{Runs of K-fold CV on each half-sample and synthetic dataset:
+2 by default when \code{R} is 2 or more; \code{aux_runs = R} runs the whole
+procedure on each. See \code{\link[=haven_runs]{haven_runs()}}.}
+
+\item{keep_first}{Number of half-sample splits whose runs keep every
+observation's held-out contributions; see \code{\link[=haven_runs]{haven_runs()}}.}
+
+\item{working_model}{The working model of an earlier call on the same data
+and seed (\verb{$runs$working_model}), to skip fitting it again.}
 }
 \value{
 An object of class \code{haven}. Its \code{lines} hold one row per model and
@@ -95,11 +105,15 @@ may be off.
 }
 \description{
 Give \code{haven()} a fitted model, or a list of them, and the data it was fit
-to. Each model is refit on every training set HAVEN needs: the \code{R} runs of
-K-fold CV on the data, the half-sample splits and the synthetic datasets of
-the working model, with the model's own random numbers held fixed. Models in
-a list share the runs' partitions, splits and synthetic data, and one
-working model.
+to. The CV procedure is the one you ran: \code{R} runs of \code{K}-fold CV with
+independent partitions, reported as their mean. The variance HAVEN returns is
+the variance of that estimate as reported, for that procedure. HAVEN runs
+\code{aux_runs} runs of \code{K}-fold CV (2 by default) on each half of every
+half-sample split and on each synthetic dataset of the working model and its
+halves, with the model's own random numbers held fixed, and corrects the
+squares of their means so that they are those of the mean of \code{R} runs. Its
+cost is proportional to \code{aux_runs}, not to \code{R}. Models in a list share the
+runs' partitions, splits and synthetic data, and one working model.
 }
 \details{
 Fitted objects of class \code{lm}, \code{glm}, \code{rpart}, \code{ranger} and \code{cv.glmnet} are

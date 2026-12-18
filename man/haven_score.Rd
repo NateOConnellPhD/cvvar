@@ -24,14 +24,19 @@ haven_score(
 
 \item{depth}{2 for the half-sample estimator; 4 for the depth-4
 extrapolation (needs two stored lower layers). A line
-with a null run, on the full data or on a half, is scored at depth 2 with
-the regime treatment and degrees of freedom depth 2 gives it, and its
+with a null run, on the full data or on a half, is scored at depth 2, and its
 details say "line has null runs: scored at depth 2".}
 
 \item{check}{Score the check of depth two from a second layer (lines
 without null runs).}
 
 \item{S}{Sweeps to use at each lower layer (the first so many).}
+
+\item{aux_runs}{Number of the stored runs on each half and synthetic dataset
+to use (the first so many); all of them by default. Runs made with
+\code{aux_runs = R} can be scored at 2 as well, which gives the two-run estimate
+from the same fits; that needs each run's contributions, kept for the first
+two runs of the first \code{keep_first} sweeps.}
 }
 \value{
 An object of class \code{haven_score}: \code{lines}, one row per model and

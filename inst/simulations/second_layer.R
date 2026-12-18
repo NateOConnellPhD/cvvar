@@ -13,6 +13,11 @@
 ## and the check at the two budgets.
 ## =================================================================================================
 
+## Not yet updated to cvvar 0.0.0.9004: this driver was written for the runs of 0.0.0.9003 (all R runs on every block,
+## one haven() call per dataset). Depth beyond 2 needs each run of the lower-layer blocks of the synthetic datasets and
+## the dataset files of 0.0.0.9004 hold one set of runs per group of models; both are to be brought in before it is run.
+stop("This driver has not been updated to cvvar 0.0.0.9004 yet. Run the main grid (main_grid.R).", call. = FALSE)
+
 SIM_DIR      <- getOption("cvvar.sim_dir", file.path(getwd(), "cvvar_simulations"))   # set with options(cvvar.sim_dir = ...)
 dir.create(SIM_DIR, showWarnings = FALSE, recursive = TRUE)
 OUT_DIR      <- file.path(SIM_DIR, "cvvar_second_layer")
@@ -45,17 +50,17 @@ for (k in names(cells)) {
   for (i in DATASETS) if (!file.exists(sim_dataset_file(OUT_DIR, k, i))) queue[[length(queue) + 1L]] <- list(type = "dataset", key = k, index = i)
 }
 cat(length(queue), "tasks to run on", WORKERS, "workers.\n")
-if (length(queue)) { plan(multisession, workers = WORKERS); bad <- sim_dispatch(queue, cells, OUT_DIR, opts, WORKERS); plan(sequential)
+if (length(queue)) { sim_plan(WORKERS); bad <- sim_dispatch(queue, cells, OUT_DIR, opts, WORKERS); plan(sequential)
   if (length(bad)) cat(length(bad), "task(s) failed and were not saved; run the script again to retry them. First:", bad[1], "\n") }
 for (k in names(cells)) if (!file.exists(sim_truth_file(OUT_DIR, k))) invisible(sim_truth_aggregate(cells[[k]], OUT_DIR))
 
-## tables: the check per row against the truth V_n (one run), and original HAVEN and depth 2 with every run
+## tables: the check per row against the truth V_{n,R0}, the variance of the procedure, and original HAVEN and depth 2 with every run
 fs <- list.files(file.path(OUT_DIR, "datasets"), pattern = "\\.rds$", full.names = TRUE)
 if (length(fs)) {
   C <- list(); H <- list()
   for (f in fs) { x <- readRDS(f); tr <- readRDS(sim_truth_file(OUT_DIR, x$key))
     for (v in names(x$versions)) { L <- x$versions[[v]]$lines
-      for (i in seq_len(nrow(L))) { l <- L$model[i]; m <- L$metric[i]; d <- x$versions[[v]]$details[[paste(l, m, sep = "_")]]; Vn <- tr$V_n[l, m]
+      for (i in seq_len(nrow(L))) { l <- L$model[i]; m <- L$metric[i]; d <- x$versions[[v]]$details[[paste(l, m, sep = "_")]]; Vn <- tr$V_nR0[l, m]
         if (startsWith(v, "check")) { ck <- d[["depth"]]$check; if (is.null(ck$L)) next
           C[[length(C) + 1L]] <- data.frame(row = paste(x$key, l, m), budget = sub("check_", "", v), index = x$index, flag = ck$flag, A1 = ck$bracket[1] / Vn, end2 = ck$bracket[2] / Vn,
                                             toward = sign(ck$L) == sign(ck$bracket[1] - Vn)) }

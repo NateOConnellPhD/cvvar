@@ -11,9 +11,16 @@
 ## five-fold CV, R0 = 20, n = 250, 500, 1000, 200 datasets per population and size. Per dataset: the 20 full runs,
 ## independent sweeps at three layers, 1,000 synthetic datasets,
 ## each with its full run, its halves and one arrangement into blocks at layers 2 and 3. Scored in the same job at the
-## four versions of the estimate and the check of depth two at two budgets. Truth: V_N at n and at the three layer sizes
-## from 20,000 datasets each, the split noise at n from 500 datasets, and the target.
+## four versions of the estimate and the check of depth two at two budgets. The procedure is 20 x 5-fold CV, run on the
+## data, on every block of every layer and on every synthetic dataset. Truth: the variance of one run at n and at the
+## three layer sizes from 20,000 datasets each, the split noise at each of those sizes from 500 datasets each, and so
+## the variance of the procedure at each size, and the target.
 ## =================================================================================================
+
+## Not yet updated to cvvar 0.0.0.9004: this driver was written for the runs of 0.0.0.9003 (all R runs on every block,
+## one haven() call per dataset). Depth beyond 2 needs each run of the lower-layer blocks of the synthetic datasets and
+## the dataset files of 0.0.0.9004 hold one set of runs per group of models; both are to be brought in before it is run.
+stop("This driver has not been updated to cvvar 0.0.0.9004 yet. Run the main grid (main_grid.R).", call. = FALSE)
 
 SIM_DIR      <- getOption("cvvar.sim_dir", file.path(getwd(), "cvvar_simulations"))   # set with options(cvvar.sim_dir = ...)
 dir.create(SIM_DIR, showWarnings = FALSE, recursive = TRUE)
@@ -98,7 +105,7 @@ if (RUN) {
     for (i in DATASETS) if (!file.exists(sim_dataset_file(OUT_DIR, k, i))) queue[[length(queue) + 1L]] <- list(type = "dataset", key = k, index = i)
   }
   cat(length(queue), "tasks to run on", WORKERS, "workers.\n")
-  if (length(queue)) { plan(multisession, workers = WORKERS); bad <- sim_dispatch(queue, cells, OUT_DIR, opts, WORKERS); plan(sequential)
+  if (length(queue)) { sim_plan(WORKERS); bad <- sim_dispatch(queue, cells, OUT_DIR, opts, WORKERS); plan(sequential)
     if (length(bad)) cat(length(bad), "task(s) failed and were not saved; run the script again to retry them. First:", bad[1], "\n") }
   for (k in names(cells)) if (!file.exists(sim_truth_file(OUT_DIR, k))) invisible(sim_truth_aggregate(cells[[k]], OUT_DIR))
 }
@@ -118,10 +125,10 @@ depth_tables <- function(dir) {
                                                 cover = lo <= Rt & Rt <= up, low = up < Rt, high = lo > Rt, ivr = ((up - lo) / (2 * SIM_Z))^2 / V)
         ck <- d[["depth"]]$check
         if (!is.null(ck$L)) chk[[length(chk) + 1L]] <- data.frame(population = x$cell$population, n = n, metric = m, version = v, index = x$index, flag = ck$flag, L = ck$L,
-                                                                  A1 = ck$bracket[1] / tr$V_n[l, m], end2 = ck$bracket[2] / tr$V_n[l, m], toward = sign(ck$L) == sign(ck$bracket[1] - tr$V_n[l, m]))
+                                                                  A1 = ck$bracket[1] / tr$V_nR0[l, m], end2 = ck$bracket[2] / tr$V_nR0[l, m], toward = sign(ck$L) == sign(ck$bracket[1] - tr$V_nR0[l, m]))
         if (v == "depth4_large" && !is.null(d[["depth"]]$A)) { sz <- n / d[["depth"]]$x
-          Vtr <- c(tr$V_h[l, m], tr$V_at[[as.character(sz[2])]][l, m], tr$V_at[[as.character(sz[3])]][l, m])
-          lay[[length(lay) + 1L]] <- data.frame(population = x$cell$population, n = n, metric = m, layer = 1:3, x = d[["depth"]]$x, W_over_V = d[["depth"]]$W / Vtr, A_over_Vn = d[["depth"]]$A / tr$V_n[l, m]) }
+          Vtr <- c(tr$V_hR0[l, m], tr$V_at_R0[[as.character(sz[2])]][l, m], tr$V_at_R0[[as.character(sz[3])]][l, m])      # the procedure's variance at each layer's size
+          lay[[length(lay) + 1L]] <- data.frame(population = x$cell$population, n = n, metric = m, layer = 1:3, x = d[["depth"]]$x, W_over_V = d[["depth"]]$W / Vtr, A_over_Vn = d[["depth"]]$A / tr$V_nR0[l, m]) }
       } }
   }
   R <- do.call(rbind, rows); C <- if (length(chk)) do.call(rbind, chk) else NULL; Ly <- if (length(lay)) do.call(rbind, lay) else NULL

@@ -169,8 +169,8 @@
     .Call(`_cvvar_rrng_norm`, seed, k)
 }
 
-.ratio_jack <- function(Rs, Bl) {
-    .Call(`_cvvar_ratio_jack`, Rs, Bl)
+.ratio_jack <- function(Rs, Bl, cF, cB) {
+    .Call(`_cvvar_ratio_jack`, Rs, Bl, cF, cB)
 }
 
 .depth4_F_cpp <- function(A, Gamma, x) {
@@ -185,10 +185,6 @@
     .Call(`_cvvar_lbar_cpp`, C, P, B, h, n)
 }
 
-.gfun_cpp <- function(Cs, fe, rows) {
-    .Call(`_cvvar_gfun_cpp`, Cs, fe, rows)
-}
-
 .regime_kappa_cpp <- function(Rs, hs, full_j, half_j) {
     .Call(`_cvvar_regime_kappa_cpp`, Rs, hs, full_j, half_j)
 }
@@ -201,8 +197,8 @@
     .Call(`_cvvar_interval_cpp`, Rh, V, nu, H1, H2, s1, s2, h, W, at, sg, rng, any_null, alpha)
 }
 
-.score_line_cpp <- function(base, fe_, fnull_, nc, loo, K, H1_, H2_, o1_, o2_, s1, s2, Rs_, S1_, S2_, fn_, hn1_, hn2_, contrib, perms, obs_count, obs_sum, full_contrib, at, sg, rng, alpha) {
-    .Call(`_cvvar_score_line_cpp`, base, fe_, fnull_, nc, loo, K, H1_, H2_, o1_, o2_, s1, s2, Rs_, S1_, S2_, fn_, hn1_, hn2_, contrib, perms, obs_count, obs_sum, full_contrib, at, sg, rng, alpha)
+.score_line_cpp <- function(base, fe_, fnull_, nc, loo, K, H1_, H2_, o1_, o2_, s1, s2, Rs_, S1_, S2_, contrib, perms, obs_count, obs_sum, at, sg, rng, alpha, cw, cF_, cB_) {
+    .Call(`_cvvar_score_line_cpp`, base, fe_, fnull_, nc, loo, K, H1_, H2_, o1_, o2_, s1, s2, Rs_, S1_, S2_, contrib, perms, obs_count, obs_sum, at, sg, rng, alpha, cw, cF_, cB_)
 }
 
 .seed_hash <- function(base, code, i, j, k) {

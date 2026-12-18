@@ -52,7 +52,7 @@ test_that("the C++ jackknifes equal leave-one-out recomputation", {
   set.seed(3); nq <- 60; Rs <- rnorm(nq); Bl <- cbind(Rs + rnorm(nq), Rs + rnorm(nq), Rs + rnorm(nq))
   kt_of <- function(Rs, Bl) { Bk <- ncol(Bl); mk <- rowMeans(Bl); sw <- apply(Bl, 1, var); rho <- cor(Rs, mk); z <- (1 + (Bk - 1) * rho^2) / Bk
     var(Rs) / (z * Bk * var(mk) + (1 - z) * mean(sw)) }
-  r <- cvvar:::.ratio_jack(Rs, Bl)
+  r <- cvvar:::.ratio_jack(Rs, Bl, numeric(0), numeric(0))
   kj <- vapply(seq_len(nq), function(i) kt_of(Rs[-i], Bl[-i, ]), 0)
   expect_equal(r$kt, kt_of(Rs, Bl), tolerance = 1e-13)
   expect_equal(r$khat_raw, nq * r$kt - (nq - 1) / nq * sum(kj), tolerance = 1e-12)
@@ -82,7 +82,7 @@ test_that("depth 4 scores a line with null runs exactly as depth 2 does", {
   set.seed(11); n <- 120
   df <- data.frame(x1 = rnorm(n), x2 = rnorm(n), x3 = rnorm(n)); df$y <- 1 + df$x1 - 0.5 * df$x2 + rnorm(n)
   fits <- list(a = lm(y ~ x1 + x2, df), b = lm(y ~ ., df))
-  r <- haven(fits, df, K = 5L, R = 4L, B = 10L, RQ = 12L, layers = c(30L, 15L), S = c(10L, 10L), metric = c("mse", "mae"),
+  r <- haven(fits, df, K = 5L, R = 4L, aux_runs = 4L, B = 10L, RQ = 12L, layers = c(30L, 15L), S = c(10L, 10L), metric = c("mse", "mae"),
              seed = 3L, keep_runs = TRUE, outcome = "y")$runs
   r$sweeps[[1]]$null[2, 1, "a", "mse"] <- TRUE                        # a null half run on one line
   s2 <- haven_score(r); s4 <- haven_score(r, depth = 4L); s4c <- haven_score(r, depth = 4L, check = TRUE)
@@ -100,33 +100,18 @@ test_that("depth 4 scores a line with null runs exactly as depth 2 does", {
   expect_false(is.null(s4c$details$b_mse[["depth"]]$check$L))
 })
 
-test_that("HS is (h/n) W through HAVEN's split-noise step, degrees of freedom and interval", {
+test_that("HS is (h/n) W with HAVEN's degrees of freedom and interval", {
   set.seed(12); n <- 120
   df <- data.frame(x1 = rnorm(n), x2 = rnorm(n), x3 = rnorm(n)); df$y <- 1 + df$x1 - 0.5 * df$x2 + rnorm(n)
   r <- haven(list(a = lm(y ~ x1 + x2, df)), df, K = 5L, R = 4L, B = 10L, RQ = 12L, metric = c("mse", "r2"), seed = 3L, keep_runs = TRUE, outcome = "y")
   for (d in r$details) {
     tt <- d$df_terms
-    ## the shared function gives HAVEN's own degrees of freedom back
-    expect_equal(cvvar:::.split_noise_df(d$V_one, d$V_haven, tt[["s2"]], tt, d$N_hat, d$R0, d$n), d$df, tolerance = 1e-12)
+    expect_equal(d$df, max(1, 2 / tt[["s2"]]), tolerance = 1e-12)             # HAVEN's degrees of freedom: 2 / s2, nothing else
     hs <- cvvar:::.hs_line(r$runs, d)
-    V1 <- d$W * d$h / d$n
-    expect_equal(hs$V_one, V1); expect_equal(hs$variance, max(V1 - d$N_hat, 0) + d$N_hat / d$R0); expect_equal(hs$variance, d$hs)
+    expect_equal(hs$variance, d$W * d$h / d$n); expect_equal(hs$variance, d$hs)
     s2 <- stats::var(d$w) / (d$B * d$W^2) + tt[["sampling_W"]]                 # no synthetic-ratio or null-rate term
-    expect_equal(hs$df, cvvar:::.split_noise_df(V1, hs$variance, s2, tt, d$N_hat, d$R0, d$n))
+    expect_equal(hs$df, max(1, 2 / s2))
     expect_true(hs$lower <= d$estimate && d$estimate <= hs$upper)
     expect_identical(hs$scale, d$scale)                                         # the scale rule does not depend on the variance
   }
-})
-
-test_that("a line whose variance needs a regime with too few synthetic half runs is withheld, and an undefined one fails", {
-  base <- list(exists = TRUE, withheld = FALSE, reason = "", estimate = 0.4, V_haven = 0.2, lower = 0.1, upper = 0.7, df = 5, df_terms = c(a = 1),
-               two_regime = list(applies = TRUE, insufficient = TRUE))
-  w <- cvvar:::.withhold_line(base)
-  expect_false(w$exists); expect_true(w$withheld); expect_equal(w$estimate, 0.4)
-  expect_true(all(is.na(unlist(w[c("V_haven", "lower", "upper", "df")])))); expect_identical(w$reason, cvvar:::.WITHHELD_REASON)
-  ok <- cvvar:::.withhold_line(utils::modifyList(base, list(two_regime = list(applies = TRUE, insufficient = FALSE))))
-  expect_true(ok$exists); expect_false(ok$withheld); expect_equal(ok$V_haven, 0.2)
-  bad <- cvvar:::.withhold_line(utils::modifyList(base, list(V_haven = NaN, two_regime = list(applies = TRUE, insufficient = FALSE))))
-  expect_false(bad$exists); expect_false(bad$withheld); expect_identical(bad$reason, cvvar:::.FAILED_REASON)
-  expect_identical(cvvar:::.MIN_REGIME_RUNS, 6L)
 })
