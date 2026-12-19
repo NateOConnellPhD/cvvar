@@ -12,6 +12,15 @@
 ## ratio is corrected by c d and the half-sample statistic W is unbiased for the variance of the procedure at size h.
 ## With L = R nothing is corrected: every block ran the whole procedure. W kappa-hat is the variance of the reported
 ## estimate. A null fit (constant held-out predictions) enters the squares like any other value.
+##
+## The interval's critical value. With L = R (direct HAVEN) it is the t quantile at the working degrees of freedom.
+## With L < R (Cross-run HAVEN) the half-sample statistic is W = P - C, with P the mean over sweeps of half the squared
+## difference of the two halves' means and C the mean correction, and the squared radius is
+##     kappa-hat * P * psi(u) * {1 + c1 (s2_K + s2_W)},    u = C / P,
+## (.cross_run_critical()): psi and c1 are closed forms in the number of sweeps and of runs on each half, s2_K is the
+## Monte Carlo term of the ratio and s2_W the sampling term of the working degrees of freedom. On sqrt(W kappa-hat) the
+## critical value is sqrt[psi(u) {1 + c1 (s2_K + s2_W)} / (1 - u)]. At u = 0 it agrees with the t quantile to first
+## order in the two terms.
 
 #' Compute HAVEN from stored runs
 #'
@@ -31,10 +40,26 @@
 #'   `aux_runs = R` can be scored at 2 as well, which gives the two-run estimate
 #'   from the same fits; that needs each run's contributions, kept for the first
 #'   two runs of the first `keep_first` sweeps.
+#' @param cross_run_rule A line scored from fewer runs on each half than `R`
+#'   (Cross-run HAVEN) takes the Cross-run critical value: the squared radius
+#'   is `kappa * P * psi(u) * (1 + c1 * (s2_K + s2_W))`, with `P` the mean
+#'   over splits of half the squared difference of the two halves' means, `u`
+#'   the share of `P` that the run correction removes, `s2_K` the Monte Carlo
+#'   term of the working model's ratio and `s2_W` the sampling term; `psi` and
+#'   `c1` are closed forms in the number of splits and of runs on each half.
+#'   `FALSE` gives every line the t quantile at the working degrees of
+#'   freedom. A line scored from all `R` runs (direct HAVEN) takes the t
+#'   quantile either way.
 #' @return An object of class `haven_score`: `lines`, one row per model and
-#'   metric, and `details`, every piece of every line.
+#'   metric, and `details`, every piece of every line. In `lines`, `crit` is
+#'   the critical value applied to the standard error and `interval` names it
+#'   (`"t"` or `"cross-run"`); `df` is the working degrees of freedom;
+#'   `lower_t` and `upper_t` are the interval at the t quantile, equal to
+#'   `lower` and `upper` when `interval` is `"t"`; `run_share` is `u`, 0 for
+#'   direct HAVEN.
 #' @export
-haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, check = FALSE, S = NULL, aux_runs = NULL) {
+haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, check = FALSE, S = NULL, aux_runs = NULL,
+                        cross_run_rule = TRUE) {
   if (!inherits(runs, "haven_runs")) stop("`runs` must come from haven_runs().", call. = FALSE)
   Lg <- .aux_of(runs)
   Lr <- if (is.null(aux_runs)) Lg else as.integer(aux_runs)
@@ -49,13 +74,14 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
   if (is.null(runs$perms)) runs$perms <- list(.rrng_perms(task_seed(runs$seed, "split_perm"), runs$n, runs$B))
   det <- list()
   for (l in runs$models) for (m in runs$metrics) {
-    d <- .score_line(runs, l, m, B, RQ, alpha, Lr)
+    d <- .score_line(runs, l, m, B, RQ, alpha, Lr, isTRUE(cross_run_rule))
     if (depth >= 4L || check) d <- .score_depth(runs, l, m, d, B, RQ, S, depth, check, alpha)
     d$wm_check <- .wm_check(d$estimate, .line_inputs(runs, l, m, 1L, RQ, Lr, synthetic_only = TRUE)$Rs)
     d$wm_z <- d$wm_check$z
     det[[paste(l, m, sep = "_")]] <- d
   }
-  structure(list(lines = .lines_frame(det), details = det, budget = list(B = B, RQ = RQ, S = S), alpha = alpha, depth = depth, aux_runs = Lr),
+  structure(list(lines = .lines_frame(det), details = det, budget = list(B = B, RQ = RQ, S = S), alpha = alpha, depth = depth, aux_runs = Lr,
+                 cross_run_rule = isTRUE(cross_run_rule)),
             class = "haven_score")
 }
 
@@ -73,10 +99,14 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
 
 ## One row per line: the column, and the field of the line's details it holds. split_noise is the sample variance of
 ## the R runs on the full data, the split noise of one run; it is reported and enters nothing. null_runs: some run on
-## the full data or on a half had a fold with constant held-out predictions.
+## the full data or on a half had a fold with constant held-out predictions. crit: the critical value applied to the
+## standard error, and interval which one it is ("t": the t quantile at df; "cross-run": .cross_run_critical());
+## lower_t, upper_t: the interval at the t quantile; run_share: u = C / P, the share of the mean squared half
+## difference that the run correction removes (0 with no correction).
 .LINE_COLS <- c(model = "model", metric = "metric", estimate = "estimate", variance = "V_haven", lower = "lower", upper = "upper",
                 df = "df", scale = "scale", theta = "theta", exists = "exists", reason = "reason", null_runs = "null_runs",
-                W = "W", kappa = "kappa_hat", split_noise = "N_hat", R = "R0", aux_runs = "aux_runs", coef_ratio = "coef_ratio", wm_z = "wm_z")
+                W = "W", kappa = "kappa_hat", split_noise = "N_hat", R = "R0", aux_runs = "aux_runs", coef_ratio = "coef_ratio", wm_z = "wm_z",
+                crit = "crit", interval = "interval", lower_t = "lower_t", upper_t = "upper_t", run_share = "run_share")
 .lines_frame <- function(det) {
   cols <- lapply(.LINE_COLS, function(f) unlist(lapply(det, function(d) unname(d[[f]])), use.names = FALSE))
   structure(cols, names = names(.LINE_COLS), class = "data.frame", row.names = .set_row_names(length(det)))
@@ -159,8 +189,8 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
   out
 }
 
-## One line at depth 2: src/score_line.cpp, from the line's stored runs.
-.score_line <- function(runs, l, m, B, RQ, alpha, Lr = .aux_of(runs)) {
+## One line at depth 2: src/score_line.cpp, from the line's stored runs, then the critical value (.critical_line()).
+.score_line <- function(runs, l, m, B, RQ, alpha, Lr = .aux_of(runs), rule = TRUE) {
   des <- runs$design; sw <- runs$sweeps[[1]]; x <- .line_inputs(runs, l, m, B, RQ, Lr); useC <- !is.null(x$C)
   base <- list(model = l, metric = m, n = runs$n, h = runs$h, R0 = runs$R, aux_runs = Lr, B = B, RQ = RQ)
   sc <- .metric_scale(m, runs)
@@ -170,16 +200,16 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
                        if (useC) integer(0) else sw$obs_count[, l, m], if (useC) numeric(0) else sw$obs_sum[, l, m],
                        sc[[1]], sc[[2]], .metric_range(m, runs), alpha, x$cw, x$cF, x$cB)
   d$correction <- x$cc
-  d
+  .critical_line(runs, m, d, x, alpha, rule, .interval_line)
 }
 ## the R code of .score_line(), kept for checking
-.score_line_r <- function(runs, l, m, B, RQ, alpha, Lr = .aux_of(runs)) {
+.score_line_r <- function(runs, l, m, B, RQ, alpha, Lr = .aux_of(runs), rule = TRUE) {
   if (is.null(runs$perms)) runs$perms <- list(.rrng_perms(task_seed(runs$seed, "split_perm"), runs$n, runs$B))
   n <- runs$n; h <- runs$h; R0 <- runs$R; des <- runs$design; x <- .line_inputs(runs, l, m, B, RQ, Lr)
   d <- list(model = l, metric = m, n = n, h = h, R0 = R0, aux_runs = Lr, B = B, RQ = RQ, exists = FALSE, reason = "", null_runs = NA,
             estimate = NA_real_, V_haven = NA_real_, lower = NA_real_, upper = NA_real_, df = NA_real_, scale = NA_character_,
             theta = NA_real_, W = NA_real_, kappa_hat = NA_real_, N_hat = NA_real_, coef_ratio = NA_real_)
-  fail <- function(why) { d$reason <- why; d$correction <- x$cc; d }
+  fail <- function(why) { d$reason <- why; d$correction <- x$cc; .critical_line(runs, m, d, x, alpha, rule, .interval_line_r) }
   corr <- x$cc != 0
 
   ## the procedure on the full data: the mean of its R0 runs. N_hat, their sample variance, estimates the split noise of
@@ -225,6 +255,43 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
   d <- .df_line(runs, l, m, d, B, w, W, x)
   d <- .interval_line_r(runs, m, d, x$H, x$s2, W, FALSE, alpha)
   d$correction <- x$cc
+  .critical_line(runs, m, d, x, alpha, rule, .interval_line_r)
+}
+
+## The Cross-run critical value (O'Connell and Speiser, 2026, Cross-run HAVEN). B sweeps, L runs on each half, so the
+## mean squared half difference P has B terms and the run correction C has m = 2 B (L - 1) degrees of freedom. With
+## a = t_{B, 1 - alpha/2}^2,
+##     psi(u) = a + b u + c u^2,   b = -a (B - 1) / (B + a),   c = a (B - 1) (m + B - 1) {B + a (B - 2)} / {2 (m + 2) (B + a)^3},
+##     c1 = 1/4 + a (B + 1) / {4 (B + a)},
+## and the squared radius is kappa-hat P psi(u) {1 + c1 s2}, u = C / P, s2 the sum of the Monte Carlo term of the ratio
+## and the sampling term. psi makes the coverage free of the split-noise share to second order in it; c1 does the same
+## for the errors of the ratio and of the all-sweep statistic. Returned: the pieces, and `crit`, the critical value on
+## sqrt(W kappa-hat), W = P - C: sqrt[psi(u) (1 + c1 s2) / (1 - u)]. At u = 0 and s2 = 0 it is the t quantile at B.
+.cross_run_critical <- function(B, L, u, s2, alpha = 0.05) {
+  m <- 2 * B * (L - 1); a <- stats::qt(1 - alpha / 2, B)^2
+  b <- -a * (B - 1) / (B + a)
+  c2 <- a * (B - 1) * (m + B - 1) * (B + a * (B - 2)) / (2 * (m + 2) * (B + a)^3)
+  c1 <- 1 / 4 + a * (B + 1) / (4 * (B + a))
+  psi <- a + b * u + c2 * u^2; fac <- 1 + c1 * s2
+  list(a = a, b = b, c = c2, c1 = c1, psi = psi, factor = fac, crit = sqrt(psi * fac / (1 - u)))
+}
+
+## The critical value of a scored line and the interval it gives. Every line gets crit, interval, lower_t, upper_t
+## and run_share (NA when the line has no variance). The line arrives with the interval at the t quantile of its
+## working degrees of freedom. With corrected squares (fewer runs on each half than R) and `rule`, the interval is
+## formed again at the Cross-run critical value, on the same scale, by `interval_fun` (.interval_line() or its R code).
+.critical_line <- function(runs, m, d, x, alpha, rule, interval_fun) {
+  d$crit <- NA_real_; d$interval <- NA_character_; d$lower_t <- NA_real_; d$upper_t <- NA_real_; d$run_share <- NA_real_
+  if (!isTRUE(d$exists)) return(d)
+  d$crit <- d$t; d$interval <- "t"; d$lower_t <- d$lower; d$upper_t <- d$upper; d$run_share <- 0
+  if (x$cc == 0) return(d)
+  C <- mean(x$cw); P <- d$W + C; u <- C / P; tt <- d$df_terms
+  cr <- .cross_run_critical(d$B, d$aux_runs, u, tt[["monte_carlo_kappa"]] + tt[["sampling_W"]], alpha)
+  d$run_share <- u
+  d$cross_run <- c(list(P = P, C = C, u = u, s2_K = tt[["monte_carlo_kappa"]], s2_W = tt[["sampling_W"]]), cr)
+  if (!rule || !is.finite(cr$crit)) return(d)
+  e <- interval_fun(runs, m, d, x$H, x$s2, d$W, FALSE, alpha, crit = cr$crit)
+  d$lower <- e$lower; d$upper <- e$upper; d$crit <- cr$crit; d$interval <- "cross-run"
   d
 }
 
@@ -279,17 +346,18 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
 .clip_interval <- function(d, rng) { d$lower <- max(d$lower, rng[1]); d$upper <- min(d$upper, rng[2]); d }
 
 ## Interval: the power scale at theta-hat, raw Wald when the scale is undefined (src/score_line.cpp). H, s2h: B x 2,
-## each half's estimate and the sample variance of its observations' contributions (.line_inputs()).
-.interval_line <- function(runs, m, d, H, s2h, W, any_null, alpha) {
+## each half's estimate and the sample variance of its observations' contributions (.line_inputs()). The critical
+## value is the t quantile at the line's degrees of freedom, or `crit` when it is given.
+.interval_line <- function(runs, m, d, H, s2h, W, any_null, alpha, crit = NA_real_) {
   sc <- .metric_scale(m, runs)
   iv <- .interval_cpp(d$estimate, d$V_haven, d$df, H[, 1], H[, 2], s2h[, 1], s2h[, 2], as.integer(runs$h), W, sc[[1]], sc[[2]],
-                      .metric_range(m, runs), any_null, alpha)
+                      .metric_range(m, runs), any_null, alpha, crit)
   for (f in names(iv)) d[[f]] <- iv[[f]]
   d
 }
 ## the R code of .interval_line(), kept for checking
-.interval_line_r <- function(runs, m, d, H, s2h, W, any_null, alpha) {
-  nu <- d$df; tq <- stats::qt(1 - alpha / 2, nu); V <- d$V_haven; Rh <- d$estimate; h <- runs$h
+.interval_line_r <- function(runs, m, d, H, s2h, W, any_null, alpha, crit = NA_real_) {
+  nu <- d$df; tq <- if (is.na(crit)) stats::qt(1 - alpha / 2, nu) else crit; V <- d$V_haven; Rh <- d$estimate; h <- runs$h
   d$t <- tq
   H1 <- H[, 1]; H2 <- H[, 2]; s1 <- s2h[, 1]; s2 <- s2h[, 2]
   Chat <- mean((H1 - H2) / 2 * (s1 - s2) / h); sbar <- mean(c(s1, s2))
@@ -325,8 +393,10 @@ print.haven_score <- function(x, ...) {
   for (i in seq_len(nrow(L))) {
     r <- L[i, ]
     if (!r$exists) { cat(sprintf("%s, %s: %sno interval (%s)\n", r$model, r$metric, if (is.finite(r$estimate)) sprintf("%.5g, ", r$estimate) else "", r$reason)); next }
-    cat(sprintf("%s, %s: %.5g, SE %.4g, %g%% interval [%.5g, %.5g], df %.1f, scale %s%s\n", r$model, r$metric, r$estimate, sqrt(r$variance),
-                100 * (1 - x$alpha), r$lower, r$upper, r$df, r$scale, if (isTRUE(r$null_runs)) ", null runs" else ""))
+    cat(sprintf("%s, %s: %.5g, SE %.4g, %g%% interval [%.5g, %.5g], %s, scale %s%s\n", r$model, r$metric, r$estimate, sqrt(r$variance),
+                100 * (1 - x$alpha), r$lower, r$upper,
+                if (identical(r$interval, "cross-run")) sprintf("Cross-run critical value %.3f", r$crit) else sprintf("df %.1f", r$df),
+                r$scale, if (isTRUE(r$null_runs)) ", null runs" else ""))
   }
   invisible(x)
 }

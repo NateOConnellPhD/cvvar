@@ -201,8 +201,8 @@
     .Call(`_cvvar_row_var_cpp`, E)
 }
 
-.interval_cpp <- function(Rh, V, nu, H1, H2, s1, s2, h, W, at, sg, rng, any_null, alpha) {
-    .Call(`_cvvar_interval_cpp`, Rh, V, nu, H1, H2, s1, s2, h, W, at, sg, rng, any_null, alpha)
+.interval_cpp <- function(Rh, V, nu, H1, H2, s1, s2, h, W, at, sg, rng, any_null, alpha, crit = NA_real_) {
+    .Call(`_cvvar_interval_cpp`, Rh, V, nu, H1, H2, s1, s2, h, W, at, sg, rng, any_null, alpha, crit)
 }
 
 .score_line_cpp <- function(base, fe_, fnull_, nc, loo, K, H1_, H2_, o1_, o2_, s1, s2, Rs_, S1_, S2_, contrib, perms, obs_count, obs_sum, at, sg, rng, alpha, cw, cF_, cB_) {

@@ -18,6 +18,9 @@
 ##   dataset) is evaluated for every model in every cell. Direct HAVEN (all R0 runs on each half and synthetic dataset)
 ##   is evaluated too for logistic/linear regression, 7-NN and the tree at every n, and for the lasso and the forest
 ##   at n < 250, from the same fits: the R0 runs are made once and the two-run estimate uses the first two.
+##   The interval of a two-run line uses the Cross-run critical value, and its coverage is tabled next to the coverage
+##   of the same line at the t quantile. Datasets run with an earlier cvvar hold the t interval alone: score them again
+##   from their stored runs with options(cvvar.sim_run = FALSE, cvvar.sim_rescore = TRUE), which fits nothing.
 ##   Change the rules before sourcing, e.g. options(cvvar.sim_design = list(direct_below_n = 500L)); see jobs.R.
 ## What it writes, in OUT_DIR inside SIM_DIR: truth_batches/, truth/ (one file per cell), datasets/ (one file per dataset,
 ## with the raw runs of each group of models, the scored lines of each estimator and the cvvar version and commit), and
@@ -27,7 +30,7 @@
 SIM_DIR      <- getOption("cvvar.sim_dir", file.path(getwd(), "cvvar_simulations"))   # set with options(cvvar.sim_dir = ...)
 dir.create(SIM_DIR, showWarnings = FALSE, recursive = TRUE)
 OUT_DIR      <- file.path(SIM_DIR, "cvvar_main_grid")
-RESULTS_FILE <- file.path(SIM_DIR, "cvvar_main_grid_results.rds")
+RESULTS_FILE <- getOption("cvvar.sim_results_file", file.path(SIM_DIR, "cvvar_main_grid_results.rds"))   # where the tables and every line are saved
 PARTS        <- getOption("cvvar.sim_parts", c("binary", "continuous"))   # one grid on this machine: options(cvvar.sim_parts = "binary")
 GRID_INDEX   <- 1:100                     # datasets of every grid cell
 NEW_INDEX    <- 1:50                      # datasets of the cells outside the grid
@@ -86,12 +89,15 @@ if (is.null(D)) { cat("No finished dataset yet.\n") } else {
     Dp <- D[D$part == part, ]; if (!nrow(Dp)) next
     Dg <- Dp[!(Dp$arm %in% NEW_ARMS), ]; D2 <- Dp[Dp$estimator != "direct", ]            # D2: two-repetition HAVEN (and leave-one-out)
     TB[[part]] <- list(rows = tab(sim_rows(Dp), "rows"), scenarios = tab(sim_table_scenarios(Dg), "scenarios"), paired = tab(sim_table_paired(Dp), "paired"),
+                       critical = tab(sim_table_critical(Dp), "critical value"), critical_summary = tab(sim_table_critical_summary(Dp), "critical value by model"),
                        scaling = tab(sim_table_scaling(D2), "scaling"), complexity = tab(sim_table_complexity(D2), "complexity"),
                        new_cells = tab(sim_rows(Dp[Dp$arm %in% NEW_ARMS, ]), "cells outside the grid"), wm_check = tab(sim_table_wm_check(D2), "working-model check"),
                        hs_no_null = tab(sim_table_hs(D2, FALSE), "HS"), hs_null = tab(sim_table_hs(D2, TRUE), "HS, null runs"), template = tab(sim_table_template(Dp), "template"))
     T <- TB[[part]]
     show(T$scenarios, paste(part, "grid: coverage and variance ratios by estimator, lines with and without null runs"))
     show(T$paired, paste(part, ": direct against two-repetition HAVEN on the same datasets and fits, by row"))
+    show(T$critical_summary, paste(part, ": two-repetition HAVEN, coverage at the Cross-run critical value and at the t quantile, by model and metric over their rows"))
+    show(T$critical, paste(part, ": two-repetition HAVEN, coverage at the Cross-run critical value and at the t quantile, by row"))
     un <- if (!is.null(T$rows)) T$rows[T$rows$unavailable > 0, c("row", "estimator", "n", "model", "metric", "split_share", "datasets", "unavailable", "unavailable_reason"), drop = FALSE]
     show(un, paste(part, ": rows with lines that have no variance, by row and estimator"))
     show(T$scaling, paste(part, ": the working model's ratio against h/n, two-repetition HAVEN (rows without null runs, >= 30 datasets)"))

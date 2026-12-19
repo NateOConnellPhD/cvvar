@@ -57,10 +57,14 @@
 #'   (Gamma and inverse Gaussian: positive; Poisson, quasi-Poisson and
 #'   negative binomial: count) and is `"real"` otherwise. It is never inferred
 #'   from the values of the outcome. A binary outcome is detected as always.
+#' @param cross_run_rule With `aux_runs` below `R`, the interval uses the
+#'   Cross-run critical value; see [haven_score()].
 #' @param ... Arguments passed to the adapters, e.g. `s` for `cv.glmnet`.
 #' @return An object of class `haven`. Its `lines` hold one row per model and
-#'   metric: the estimate, `variance`, the interval, `df` and the pieces of the
-#'   estimator. `wm_z` is the working-model check: the distance of the estimate
+#'   metric: the estimate, `variance`, the interval, the critical value applied
+#'   to the standard error (`crit`, and `interval`: the t quantile at `df`, or
+#'   the Cross-run critical value when `aux_runs` is below `R`) and the pieces
+#'   of the estimator. `wm_z` is the working-model check: the distance of the estimate
 #'   from the mean of the synthetic datasets' full-run estimates, in their own
 #'   standard deviations. If the working model describes the data, `|wm_z|`
 #'   exceeds 3 about 0.3% of the time or less; when it does, `haven()` warns
@@ -75,7 +79,7 @@
 haven <- function(fit, data, K = 10L, R = 1L, metric = NULL, stratified = FALSE, design = NULL, outcome = NULL, alpha = 0.05,
                   B = 50L, RQ = 100L, wm = wm_haven(), seed = NULL, model_seed = NULL,
                   layers = NULL, S = NULL, depth = 2L, check = FALSE, keep_runs = FALSE, partitions = NULL, fold_seed = NULL, parallel = FALSE,
-                  outcome_type = NULL, aux_runs = NULL, keep_first = 50L, working_model = NULL, ...) {
+                  outcome_type = NULL, aux_runs = NULL, keep_first = 50L, working_model = NULL, cross_run_rule = TRUE, ...) {
   env <- parent.frame()
   .with_parallel(parallel)
   if (!is.data.frame(data)) stop("`data` must be the data frame the model was fit to.", call. = FALSE)
@@ -98,7 +102,7 @@ haven <- function(fit, data, K = 10L, R = 1L, metric = NULL, stratified = FALSE,
   runs <- haven_runs(models, X, y, design = design, metric = metric, R = R, aux_runs = aux_runs, B = B, RQ = RQ, layers = layers, S = S, wm = wm,
                      seed = seed, model_seed = model_seed, partitions = partitions, fold_seed = fold_seed, outcome_type = outcome_type,
                      keep_first = keep_first, working_model = working_model)
-  sc <- haven_score(runs, alpha = alpha, depth = depth, check = check)
+  sc <- haven_score(runs, alpha = alpha, depth = depth, check = check, cross_run_rule = cross_run_rule)
   msg <- .wm_check_message(sc$details); if (!is.null(msg)) warning(msg, call. = FALSE)
   repro <- .reproduction_check(models, X, y, oc, runs$model_seed)
   out <- list(lines = sc$lines, details = sc$details, design = design, R = R, aux_runs = runs$aux_runs, B = B, RQ = RQ, alpha = alpha, n = nrow(data),
@@ -134,7 +138,7 @@ print.haven <- function(x, ...) {
               if (isTRUE(x$R > 1)) sprintf(", %d run%s on each half and synthetic dataset", x$aux_runs, if (x$aux_runs > 1) "s" else "") else ""))
   L <- x$lines
   tab <- data.frame(model = L$model, metric = L$metric, estimate = signif(L$estimate, 5), se = signif(sqrt(L$variance), 4),
-                    lower = signif(L$lower, 5), upper = signif(L$upper, 5), df = round(L$df, 1), null_runs = L$null_runs, stringsAsFactors = FALSE)
+                    lower = signif(L$lower, 5), upper = signif(L$upper, 5), critical = round(L$crit, 3), null_runs = L$null_runs, stringsAsFactors = FALSE)
   names(tab)[5:6] <- paste0(c("lower ", "upper "), 100 * (1 - x$alpha), "%")
   print(tab, row.names = FALSE)
   bad <- L[!L$exists, , drop = FALSE]

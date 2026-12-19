@@ -751,8 +751,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // interval_cpp
-Rcpp::List interval_cpp(double Rh, double V, double nu, const Rcpp::NumericVector& H1, const Rcpp::NumericVector& H2, const Rcpp::NumericVector& s1, const Rcpp::NumericVector& s2, int h, double W, double at, double sg, const Rcpp::NumericVector& rng, bool any_null, double alpha);
-RcppExport SEXP _cvvar_interval_cpp(SEXP RhSEXP, SEXP VSEXP, SEXP nuSEXP, SEXP H1SEXP, SEXP H2SEXP, SEXP s1SEXP, SEXP s2SEXP, SEXP hSEXP, SEXP WSEXP, SEXP atSEXP, SEXP sgSEXP, SEXP rngSEXP, SEXP any_nullSEXP, SEXP alphaSEXP) {
+Rcpp::List interval_cpp(double Rh, double V, double nu, const Rcpp::NumericVector& H1, const Rcpp::NumericVector& H2, const Rcpp::NumericVector& s1, const Rcpp::NumericVector& s2, int h, double W, double at, double sg, const Rcpp::NumericVector& rng, bool any_null, double alpha, double crit);
+RcppExport SEXP _cvvar_interval_cpp(SEXP RhSEXP, SEXP VSEXP, SEXP nuSEXP, SEXP H1SEXP, SEXP H2SEXP, SEXP s1SEXP, SEXP s2SEXP, SEXP hSEXP, SEXP WSEXP, SEXP atSEXP, SEXP sgSEXP, SEXP rngSEXP, SEXP any_nullSEXP, SEXP alphaSEXP, SEXP critSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -770,7 +770,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const Rcpp::NumericVector& >::type rng(rngSEXP);
     Rcpp::traits::input_parameter< bool >::type any_null(any_nullSEXP);
     Rcpp::traits::input_parameter< double >::type alpha(alphaSEXP);
-    rcpp_result_gen = Rcpp::wrap(interval_cpp(Rh, V, nu, H1, H2, s1, s2, h, W, at, sg, rng, any_null, alpha));
+    Rcpp::traits::input_parameter< double >::type crit(critSEXP);
+    rcpp_result_gen = Rcpp::wrap(interval_cpp(Rh, V, nu, H1, H2, s1, s2, h, W, at, sg, rng, any_null, alpha, crit));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1034,7 +1035,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_cvvar_lbar_cpp", (DL_FUNC) &_cvvar_lbar_cpp, 5},
     {"_cvvar_regime_kappa_cpp", (DL_FUNC) &_cvvar_regime_kappa_cpp, 4},
     {"_cvvar_row_var_cpp", (DL_FUNC) &_cvvar_row_var_cpp, 1},
-    {"_cvvar_interval_cpp", (DL_FUNC) &_cvvar_interval_cpp, 14},
+    {"_cvvar_interval_cpp", (DL_FUNC) &_cvvar_interval_cpp, 15},
     {"_cvvar_score_line_cpp", (DL_FUNC) &_cvvar_score_line_cpp, 26},
     {"_cvvar_seed_hash", (DL_FUNC) &_cvvar_seed_hash, 5},
     {"_cvvar_task_seed_cpp", (DL_FUNC) &_cvvar_task_seed_cpp, 5},

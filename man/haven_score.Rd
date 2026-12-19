@@ -11,7 +11,9 @@ haven_score(
   alpha = 0.05,
   depth = 2L,
   check = FALSE,
-  S = NULL
+  S = NULL,
+  aux_runs = NULL,
+  cross_run_rule = TRUE
 )
 }
 \arguments{
@@ -37,10 +39,26 @@ to use (the first so many); all of them by default. Runs made with
 \code{aux_runs = R} can be scored at 2 as well, which gives the two-run estimate
 from the same fits; that needs each run's contributions, kept for the first
 two runs of the first \code{keep_first} sweeps.}
+
+\item{cross_run_rule}{A line scored from fewer runs on each half than \code{R}
+(Cross-run HAVEN) takes the Cross-run critical value: the squared radius
+is \code{kappa * P * psi(u) * (1 + c1 * (s2_K + s2_W))}, with \code{P} the mean
+over splits of half the squared difference of the two halves' means, \code{u}
+the share of \code{P} that the run correction removes, \code{s2_K} the Monte Carlo
+term of the working model's ratio and \code{s2_W} the sampling term; \code{psi} and
+\code{c1} are closed forms in the number of splits and of runs on each half.
+\code{FALSE} gives every line the t quantile at the working degrees of
+freedom. A line scored from all \code{R} runs (direct HAVEN) takes the t
+quantile either way.}
 }
 \value{
 An object of class \code{haven_score}: \code{lines}, one row per model and
-metric, and \code{details}, every piece of every line.
+metric, and \code{details}, every piece of every line. In \code{lines}, \code{crit} is
+the critical value applied to the standard error and \code{interval} names it
+(\code{"t"} or \code{"cross-run"}); \code{df} is the working degrees of freedom;
+\code{lower_t} and \code{upper_t} are the interval at the t quantile, equal to
+\code{lower} and \code{upper} when \code{interval} is \code{"t"}; \code{run_share} is \code{u}, 0 for
+direct HAVEN.
 }
 \description{
 Compute HAVEN from stored runs

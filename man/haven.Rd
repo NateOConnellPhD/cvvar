@@ -28,6 +28,10 @@ haven(
   fold_seed = NULL,
   parallel = FALSE,
   outcome_type = NULL,
+  aux_runs = NULL,
+  keep_first = 50L,
+  working_model = NULL,
+  cross_run_rule = TRUE,
   ...
 )
 }
@@ -81,8 +85,6 @@ binomial dispersion). By default it is taken from the model's family
 negative binomial: count) and is \code{"real"} otherwise. It is never inferred
 from the values of the outcome. A binary outcome is detected as always.}
 
-\item{...}{Arguments passed to the adapters, e.g. \code{s} for \code{cv.glmnet}.}
-
 \item{aux_runs}{Runs of K-fold CV on each half-sample and synthetic dataset:
 2 by default when \code{R} is 2 or more; \code{aux_runs = R} runs the whole
 procedure on each. See \code{\link[=haven_runs]{haven_runs()}}.}
@@ -92,11 +94,18 @@ observation's held-out contributions; see \code{\link[=haven_runs]{haven_runs()}
 
 \item{working_model}{The working model of an earlier call on the same data
 and seed (\verb{$runs$working_model}), to skip fitting it again.}
+
+\item{cross_run_rule}{With \code{aux_runs} below \code{R}, the interval uses the
+Cross-run critical value; see \code{\link[=haven_score]{haven_score()}}.}
+
+\item{...}{Arguments passed to the adapters, e.g. \code{s} for \code{cv.glmnet}.}
 }
 \value{
 An object of class \code{haven}. Its \code{lines} hold one row per model and
-metric: the estimate, \code{variance}, the interval, \code{df} and the pieces of the
-estimator. \code{wm_z} is the working-model check: the distance of the estimate
+metric: the estimate, \code{variance}, the interval, the critical value applied
+to the standard error (\code{crit}, and \code{interval}: the t quantile at \code{df}, or
+the Cross-run critical value when \code{aux_runs} is below \code{R}) and the pieces
+of the estimator. \code{wm_z} is the working-model check: the distance of the estimate
 from the mean of the synthetic datasets' full-run estimates, in their own
 standard deviations. If the working model describes the data, \verb{|wm_z|}
 exceeds 3 about 0.3\% of the time or less; when it does, \code{haven()} warns

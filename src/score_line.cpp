@@ -91,12 +91,13 @@ void sort2(double x0, double x1, double& lo, double& hi) {
 
 // .interval_line(): the interval on the power scale at theta-hat (raw Wald when `any_null` is set or the scale is
 // undefined), clipped to the metric's range. haven_score() does not set `any_null`: a null fit enters like any other. Returns its fields in the order the R code set
-// them on the line: t, C_hat, theta_hat, scale, theta, lower, upper.
+// them on the line: t, C_hat, theta_hat, scale, theta, lower, upper. The critical value `t` is the t quantile at `nu`,
+// or `crit` when it is given (the Cross-run critical value, R/score.R .cross_run_critical()).
 // [[Rcpp::export(.interval_cpp)]]
 Rcpp::List interval_cpp(double Rh, double V, double nu, const Rcpp::NumericVector& H1, const Rcpp::NumericVector& H2,
                         const Rcpp::NumericVector& s1, const Rcpp::NumericVector& s2, int h, double W, double at, double sg,
-                        const Rcpp::NumericVector& rng, bool any_null, double alpha) {
-  const double tq = R::qt(1 - alpha / 2, nu, 1, 0); const std::size_t B = H1.size();
+                        const Rcpp::NumericVector& rng, bool any_null, double alpha, double crit = NA_REAL) {
+  const double tq = ISNAN(crit) ? R::qt(1 - alpha / 2, nu, 1, 0) : crit; const std::size_t B = H1.size();
   Vec ch(B), sb(2 * B);
   for (std::size_t i = 0; i < B; ++i) { ch[i] = (H1[i] - H2[i]) / 2 * (s1[i] - s2[i]) / h; sb[i] = s1[i]; sb[B + i] = s2[i]; }
   const double Chat = rmean(ch), sbar = rmean(sb);
@@ -220,7 +221,7 @@ Rcpp::List score_line_cpp(const Rcpp::List& base, const Rcpp::NumericVector& fe_
   const double df = rmax2(1, 2 / s2v); d.set("df", dbl(df));
 
   // interval
-  Rcpp::List iv = interval_cpp(Rh, Vh, df, H1_, H2_, s1, s2, h, W, at, sg, rng, false, alpha);
+  Rcpp::List iv = interval_cpp(Rh, Vh, df, H1_, H2_, s1, s2, h, W, at, sg, rng, false, alpha, NA_REAL);
   const char* ivf[] = {"t", "C_hat", "theta_hat", "scale", "theta", "lower", "upper"};
   for (const char* f : ivf) d.set(f, iv[f]);
   return d.list();
