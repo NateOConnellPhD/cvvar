@@ -11,10 +11,10 @@
 ## Quantities scored against the truth:
 ##   variance ratio          V_HAVEN / V_{n,R0}: its mean, its median, the mean of its square root (the SE ratio) and
 ##                           the relative root mean squared error of the variance estimate
-##   coverage                of the target R by the interval, with both miss rates. The interval of a two-run line
-##                           uses the Cross-run critical value (cvvar 0.0.0.9010); coverage_t is the coverage of the
-##                           same line's interval at the t quantile of its working degrees of freedom. For the other
-##                           estimators the two are the same interval.
+##   coverage                of the target R by the interval, with both miss rates. The interval uses the derived
+##                           critical value (cvvar 0.0.0.9011: every estimator; 0.0.0.9010: the two-run lines);
+##                           coverage_t is the coverage of the same line's interval at the t quantile of its working
+##                           degrees of freedom.
 ##   interval variance ratio {(U - L) / (2 * 1.96)}^2 / V_{n,R0}
 ##   scaling variance ratio  kappa-hat / kappa(P) with kappa(P) = V_{n,R0} / V_{h,R0}, and the naive (h / n) / kappa(P)
 ##   HS                      (h / n) W with HAVEN's degrees of freedom and interval (cvvar:::.hs_line()):
@@ -109,7 +109,7 @@ sim_rows <- function(D, min_datasets = 1L) {
                datasets = nrow(x), coverage = mean(cover), miss_low = mean(x$upper < x$target), miss_high = mean(x$lower > x$target),
                coverage_t = mean(cover_t), width_ratio = stats::median((x$upper - x$lower) / (x$upper_t - x$lower_t), na.rm = TRUE),
                crit_median = stats::median(x$crit, na.rm = TRUE), run_share_median = stats::median(x$run_share, na.rm = TRUE),
-               cross_run_lines = sum(x$interval %in% "cross-run"),
+               derived_lines = sum(x$interval %in% c("derived", "cross-run")),
                vr_mean = mean(vr), vr_median = stats::median(vr), se_ratio_mean = mean(sqrt(vr)), rel_rmse = sqrt(mean((vr - 1)^2)),
                ivr_median = stats::median(ivr[is.finite(ivr)]), df_mean = mean(x$df), df_median = stats::median(x$df),
                hs_vr_median = stats::median(x$hs / x$truth_V), true_var_coverage = mean(tv),
@@ -158,40 +158,43 @@ sim_table_paired <- function(D) {
     data.frame(row = x$row[1], n = x$n[1], model = x$model[1], metric = x$metric[1], R0 = a$R0[1], split_share = r3(x$truth_N[1] / x$truth_V1[1]), datasets = sum(ok),
                `direct mean VR` = r3(sa[1]), `two-run mean VR` = r3(sb[1]), `direct SE ratio` = r3(sa[2]), `two-run SE ratio` = r3(sb[2]),
                `direct rel RMSE` = r3(sa[3]), `two-run rel RMSE` = r3(sb[3]), `direct coverage` = r3(sa[4]), `two-run coverage` = r3(sb[4]),
-               `two-run coverage, t` = r3(sb[6]),
+               `direct coverage, t` = r3(sa[6]), `two-run coverage, t` = r3(sb[6]),
                `direct median df` = round(sa[5], 1), `two-run median df` = round(sb[5], 1),
                `direct unavailable` = sum(!a$exists), `two-run unavailable` = sum(!b$exists), check.names = FALSE, stringsAsFactors = FALSE)
   }))
 }
 
-## The Cross-run critical value against the t quantile, row by row, for the two-run estimate: coverage of the same
-## lines under each, the median ratio of the two interval widths, the median critical value and the median share of
-## the mean squared half difference that the run correction removes. A row is a cell, a model and a metric; its n,
-## its procedure's runs and its split share (one run's split noise over its variance, from the truth) come with it.
-## Lines with no variance are counted. With lines stored before cvvar 0.0.0.9010 (not scored again) the two columns
-## are the same interval and `Cross-run lines` is 0.
+## The derived critical value against the t quantile, row by row and estimator: coverage of the same lines under
+## each, the median ratio of the two interval widths, the median critical value and the median share of the mean
+## squared half difference that the run correction removes (0 for direct HAVEN). A row is a cell, a model and a metric;
+## its n, its procedure's runs and its split share (one run's split noise over its variance, from the truth) come with
+## it. Lines with no variance are counted. Lines stored by an earlier cvvar and not scored again hold the interval of
+## that version: `lines at the derived value` counts the lines whose interval is at the derived value.
 sim_table_critical <- function(D) {
-  R <- sim_rows(D[D$estimator == "two-run", , drop = FALSE])
-  if (!nrow(R)) return(data.frame(note = "no two-run row"))
+  R <- sim_rows(D)
+  if (!nrow(R)) return(data.frame(note = "no row"))
   r3 <- function(v) round(v, 3)
-  R <- R[order(R$part, R$n, R$model, R$metric, R$key), , drop = FALSE]
-  data.frame(row = R$row, n = R$n, model = R$model, metric = R$metric, R0 = R$R0, split_share = r3(R$split_share), datasets = R$datasets,
-             `Cross-run lines` = R$cross_run_lines, `coverage, Cross-run` = r3(R$coverage), `coverage, t` = r3(R$coverage_t),
+  R <- R[order(R$part, R$estimator, R$n, R$model, R$metric, R$key), , drop = FALSE]
+  data.frame(row = R$row, estimator = R$estimator, n = R$n, model = R$model, metric = R$metric, R0 = R$R0, split_share = r3(R$split_share), datasets = R$datasets,
+             `lines at the derived value` = R$derived_lines, `coverage, derived` = r3(R$coverage), `coverage, t` = r3(R$coverage_t),
              `target < L` = r3(R$miss_high), `target > U` = r3(R$miss_low), `median width ratio` = r3(R$width_ratio),
              `median critical value` = r3(R$crit_median), `median run share u` = r3(R$run_share_median), `mean VR` = r3(R$vr_mean),
              unavailable = R$unavailable, mark = R$mark, check.names = FALSE, stringsAsFactors = FALSE)
 }
-## The same comparison by model and metric over the rows of a table of rows (sim_rows()): the mean over rows of each
-## coverage, and the rows below 0.90 under each. Rows are never pooled into one number across models.
+## The same comparison by estimator, model and metric over the rows of a table of rows (sim_rows()): the mean over rows
+## of each coverage, the rows below 0.90 and the rows above 0.985 under each. Rows are never pooled into one number
+## across models.
 sim_table_critical_summary <- function(D) {
-  R <- sim_rows(D[D$estimator == "two-run", , drop = FALSE], min_datasets = 10L)
-  if (!nrow(R)) return(data.frame(note = "no two-run row"))
+  R <- sim_rows(D, min_datasets = 10L)
+  if (!nrow(R)) return(data.frame(note = "no row"))
   r3 <- function(v) round(v, 3)
-  sp <- split(R, factor(paste(R$model, R$metric), unique(paste(R$model, R$metric))))
-  out <- do.call(rbind, lapply(sp, function(x) data.frame(model = x$model[1], metric = x$metric[1], rows = nrow(x), datasets = sum(x$datasets),
-    `mean coverage, Cross-run` = r3(mean(x$coverage)), `mean coverage, t` = r3(mean(x$coverage_t)),
-    `lowest row, Cross-run` = r3(min(x$coverage)), `lowest row, t` = r3(min(x$coverage_t)),
-    `rows < 0.90, Cross-run` = sum(x$coverage < 0.9 - 1e-9), `rows < 0.90, t` = sum(x$coverage_t < 0.9 - 1e-9),
+  R <- R[order(R$estimator), , drop = FALSE]; id <- paste(R$estimator, R$model, R$metric)
+  sp <- split(R, factor(id, unique(id)))
+  out <- do.call(rbind, lapply(sp, function(x) data.frame(estimator = x$estimator[1], model = x$model[1], metric = x$metric[1], rows = nrow(x), datasets = sum(x$datasets),
+    `mean coverage, derived` = r3(mean(x$coverage)), `mean coverage, t` = r3(mean(x$coverage_t)),
+    `lowest row, derived` = r3(min(x$coverage)), `lowest row, t` = r3(min(x$coverage_t)),
+    `rows < 0.90, derived` = sum(x$coverage < 0.9 - 1e-9), `rows < 0.90, t` = sum(x$coverage_t < 0.9 - 1e-9),
+    `rows > 0.985, derived` = sum(x$coverage > 0.985), `rows > 0.985, t` = sum(x$coverage_t > 0.985),
     `median width ratio` = r3(stats::median(x$width_ratio)), `median run share u` = r3(stats::median(x$run_share_median)),
     check.names = FALSE, stringsAsFactors = FALSE)))
   rownames(out) <- NULL; out

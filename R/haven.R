@@ -57,13 +57,14 @@
 #'   (Gamma and inverse Gaussian: positive; Poisson, quasi-Poisson and
 #'   negative binomial: count) and is `"real"` otherwise. It is never inferred
 #'   from the values of the outcome. A binary outcome is detected as always.
-#' @param cross_run_rule With `aux_runs` below `R`, the interval uses the
-#'   Cross-run critical value; see [haven_score()].
+#' @param critical The critical value of the interval: `"derived"` (the
+#'   default) or `"t"`, the t quantile at the working degrees of freedom; see
+#'   [haven_score()].
 #' @param ... Arguments passed to the adapters, e.g. `s` for `cv.glmnet`.
 #' @return An object of class `haven`. Its `lines` hold one row per model and
 #'   metric: the estimate, `variance`, the interval, the critical value applied
-#'   to the standard error (`crit`, and `interval`: the t quantile at `df`, or
-#'   the Cross-run critical value when `aux_runs` is below `R`) and the pieces
+#'   to the standard error (`crit`, and `interval`: the derived critical value,
+#'   or the t quantile at `df` with `critical = "t"`) and the pieces
 #'   of the estimator. `wm_z` is the working-model check: the distance of the estimate
 #'   from the mean of the synthetic datasets' full-run estimates, in their own
 #'   standard deviations. If the working model describes the data, `|wm_z|`
@@ -79,8 +80,9 @@
 haven <- function(fit, data, K = 10L, R = 1L, metric = NULL, stratified = FALSE, design = NULL, outcome = NULL, alpha = 0.05,
                   B = 50L, RQ = 100L, wm = wm_haven(), seed = NULL, model_seed = NULL,
                   layers = NULL, S = NULL, depth = 2L, check = FALSE, keep_runs = FALSE, partitions = NULL, fold_seed = NULL, parallel = FALSE,
-                  outcome_type = NULL, aux_runs = NULL, keep_first = 50L, working_model = NULL, cross_run_rule = TRUE, ...) {
+                  outcome_type = NULL, aux_runs = NULL, keep_first = 50L, working_model = NULL, critical = c("derived", "t"), ...) {
   env <- parent.frame()
+  critical <- match.arg(critical)
   .with_parallel(parallel)
   if (!is.data.frame(data)) stop("`data` must be the data frame the model was fit to.", call. = FALSE)
   fits <- if (identical(class(fit), "list")) fit else list(fit)          # a plain list holds several models
@@ -102,7 +104,7 @@ haven <- function(fit, data, K = 10L, R = 1L, metric = NULL, stratified = FALSE,
   runs <- haven_runs(models, X, y, design = design, metric = metric, R = R, aux_runs = aux_runs, B = B, RQ = RQ, layers = layers, S = S, wm = wm,
                      seed = seed, model_seed = model_seed, partitions = partitions, fold_seed = fold_seed, outcome_type = outcome_type,
                      keep_first = keep_first, working_model = working_model)
-  sc <- haven_score(runs, alpha = alpha, depth = depth, check = check, cross_run_rule = cross_run_rule)
+  sc <- haven_score(runs, alpha = alpha, depth = depth, check = check, critical = critical)
   msg <- .wm_check_message(sc$details); if (!is.null(msg)) warning(msg, call. = FALSE)
   repro <- .reproduction_check(models, X, y, oc, runs$model_seed)
   out <- list(lines = sc$lines, details = sc$details, design = design, R = R, aux_runs = runs$aux_runs, B = B, RQ = RQ, alpha = alpha, n = nrow(data),

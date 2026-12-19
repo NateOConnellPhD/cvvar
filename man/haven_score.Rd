@@ -13,7 +13,7 @@ haven_score(
   check = FALSE,
   S = NULL,
   aux_runs = NULL,
-  cross_run_rule = TRUE
+  critical = c("derived", "t")
 )
 }
 \arguments{
@@ -40,22 +40,23 @@ to use (the first so many); all of them by default. Runs made with
 from the same fits; that needs each run's contributions, kept for the first
 two runs of the first \code{keep_first} sweeps.}
 
-\item{cross_run_rule}{A line scored from fewer runs on each half than \code{R}
-(Cross-run HAVEN) takes the Cross-run critical value: the squared radius
-is \code{kappa * P * psi(u) * (1 + c1 * (s2_K + s2_W))}, with \code{P} the mean
-over splits of half the squared difference of the two halves' means, \code{u}
-the share of \code{P} that the run correction removes, \code{s2_K} the Monte Carlo
-term of the working model's ratio and \code{s2_W} the sampling term; \code{psi} and
-\code{c1} are closed forms in the number of splits and of runs on each half.
-\code{FALSE} gives every line the t quantile at the working degrees of
-freedom. A line scored from all \code{R} runs (direct HAVEN) takes the t
-quantile either way.}
+\item{critical}{\code{"derived"} (the default) gives every line the derived
+critical value: the squared radius is
+\code{kappa * P * psi(u) * (1 + c1 * (s2_K + s2_W))}, with \code{P} the mean over
+splits of half the squared difference of the two halves' means, \code{u} the
+share of \code{P} that the run correction removes, \code{s2_K} the Monte Carlo term
+of the working model's ratio and \code{s2_W} the sampling term; \code{psi} and \code{c1}
+are closed forms in the number of splits and of runs on each half. A line
+scored from all \code{R} runs (direct HAVEN) has no run correction: \code{u} is 0
+and its critical value is the t quantile at the number of splits times
+\code{sqrt(1 + c1 * (s2_K + s2_W))}. \code{"t"} gives every line the t quantile at
+the working degrees of freedom.}
 }
 \value{
 An object of class \code{haven_score}: \code{lines}, one row per model and
 metric, and \code{details}, every piece of every line. In \code{lines}, \code{crit} is
 the critical value applied to the standard error and \code{interval} names it
-(\code{"t"} or \code{"cross-run"}); \code{df} is the working degrees of freedom;
+(\code{"derived"} or \code{"t"}); \code{df} is the working degrees of freedom;
 \code{lower_t} and \code{upper_t} are the interval at the t quantile, equal to
 \code{lower} and \code{upper} when \code{interval} is \code{"t"}; \code{run_share} is \code{u}, 0 for
 direct HAVEN.

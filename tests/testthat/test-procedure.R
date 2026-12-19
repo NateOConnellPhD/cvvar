@@ -129,26 +129,44 @@ test_that("the lines are the estimator of the definition, at two runs and at all
   expect_error(haven_score(r, aux_runs = 6L), "between 2 and the 5 runs")
 })
 
-test_that("a two-run line takes the Cross-run critical value, a line with all R runs the t quantile", {
+test_that("every line takes the derived critical value: with all R runs at no run share, with two runs at the share removed", {
   ## the closed forms at 100 splits and two runs on each half
-  cr <- cvvar:::.cross_run_critical(100, 2, 0.15, 0.084118)
+  cr <- cvvar:::.derived_critical(100, 2, 0.15, 0.084118)
   expect_equal(c(cr$a, cr$b, cr$c, cr$c1), c(3.93614299, -3.74920739, 0.12476758, 1.20623724), tolerance = 1e-7)
   expect_equal(cr$crit, sqrt((cr$a + cr$b * 0.15 + cr$c * 0.15^2) * (1 + cr$c1 * 0.084118) / 0.85), tolerance = 1e-14)
   expect_equal(cr$crit, 2.09177, tolerance = 1e-5)
   ## with nothing removed by the run correction and exact pieces it is the t quantile at the number of splits
-  expect_equal(cvvar:::.cross_run_critical(50, 2, 0, 0)$crit, stats::qt(0.975, 50), tolerance = 1e-14)
-  expect_equal(cvvar:::.cross_run_critical(50, 3, 0, 0, alpha = 0.1)$crit, stats::qt(0.95, 50), tolerance = 1e-14)
+  expect_equal(cvvar:::.derived_critical(50, 2, 0, 0)$crit, stats::qt(0.975, 50), tolerance = 1e-14)
+  expect_equal(cvvar:::.derived_critical(50, 3, 0, 0, alpha = 0.1)$crit, stats::qt(0.95, 50), tolerance = 1e-14)
   ## the third coefficient depends on the runs on each half through the degrees of freedom of the correction, 2 B (L - 1)
-  expect_gt(cvvar:::.cross_run_critical(100, 2, 0.3, 0)$c, cvvar:::.cross_run_critical(100, 4, 0.3, 0)$c)
+  expect_gt(cvvar:::.derived_critical(100, 2, 0.3, 0)$c, cvvar:::.derived_critical(100, 4, 0.3, 0)$c)
+  ## with no run share the runs on each half do not enter, and the value is t_B sqrt(1 + c1 s2)
+  expect_equal(cvvar:::.derived_critical(100, 20, 0, 0.3)$crit, cvvar:::.derived_critical(100, 2, 0, 0.3)$crit, tolerance = 1e-14)
+  expect_equal(cvvar:::.derived_critical(100, 20, 0, 0.3)$crit, stats::qt(0.975, 100) * sqrt(1 + 1.20623724 * 0.3), tolerance = 1e-8)
+  expect_equal(cvvar:::.derived_critical(100, 20, 0, 0.3)$crit, 2.3153, tolerance = 1e-4)
 
   skip_if_not_installed("rpart")
   df <- proc_data(); ms <- proc_models(df); X <- df[, 1:3]
   r <- haven_runs(ms, X, df$y, design = cv_design(5L), metric = c("brier", "auc"), R = 5L, aux_runs = 5L, B = 8L, RQ = 9L, seed = 4L, keep_first = 8L)
-  s5 <- haven_score(r); s2 <- haven_score(r, aux_runs = 2L); s2t <- haven_score(r, aux_runs = 2L, cross_run_rule = FALSE)
-  ## all five runs on each half: nothing is corrected, the critical value is the t quantile at the working df
-  L5 <- s5$lines[s5$lines$exists, ]
-  expect_true(nrow(L5) > 0 && all(L5$interval == "t")); expect_equal(L5$crit, stats::qt(0.975, L5$df), tolerance = 1e-12)
-  expect_identical(L5$lower_t, L5$lower); expect_identical(L5$upper_t, L5$upper); expect_identical(L5$run_share, rep(0, nrow(L5)))
+  s5 <- haven_score(r); s2 <- haven_score(r, aux_runs = 2L); s2t <- haven_score(r, aux_runs = 2L, critical = "t"); s5t <- haven_score(r, critical = "t")
+  expect_error(haven_score(r, critical = "z"), "should be one of")
+  ## all five runs on each half: nothing is corrected, the run share is 0 and the critical value is the t quantile at
+  ## the 8 splits times sqrt(1 + c1 s2); the interval is formed by the interval code at that value, and the t interval
+  ## is kept beside it
+  L5 <- s5$lines[s5$lines$exists, ]; a8 <- stats::qt(0.975, 8)^2; c8 <- 1 / 4 + a8 * 9 / (4 * (8 + a8)); n5 <- 0L
+  expect_true(nrow(L5) > 0 && all(L5$interval == "derived")); expect_identical(L5$run_share, rep(0, nrow(L5)))
+  for (d in s5$details) {
+    if (!d$exists) next
+    n5 <- n5 + 1L; s2d <- sum(d$df_terms[c("monte_carlo_kappa", "sampling_W")])
+    expect_equal(d$crit, sqrt(a8 * (1 + c8 * s2d)), tolerance = 1e-10); expect_equal(d$t, stats::qt(0.975, d$df), tolerance = 1e-12)
+    x <- cvvar:::.line_inputs(r, d$model, d$metric, 8L, 9L, 5L)
+    e <- cvvar:::.interval_line_r(r, d$metric, d, x$H, x$s2, d$W, FALSE, 0.05, crit = d$crit)
+    expect_equal(c(d$lower, d$upper), c(e$lower, e$upper), tolerance = 1e-12)
+  }
+  expect_gt(n5, 0L)
+  expect_equal(s5t$lines$lower, s5$lines$lower_t); expect_equal(s5t$lines$upper, s5$lines$upper_t)
+  expect_true(all(s5t$lines$interval[s5t$lines$exists] == "t")); expect_equal(s5t$lines$crit[s5t$lines$exists], stats::qt(0.975, s5t$lines$df[s5t$lines$exists]), tolerance = 1e-12)
+  same5 <- setdiff(names(s5$lines), c("lower", "upper", "crit", "interval")); expect_equal(s5t$lines[same5], s5$lines[same5])
   ## two of the five runs: P, C and u from the stored runs, the critical value from the closed forms, and the interval
   ## formed by the interval code at that critical value
   sw <- r$sweeps[[1]]; n2 <- 0L
@@ -158,8 +176,8 @@ test_that("a two-run line takes the Cross-run critical value, a line with all R 
     Er <- array(sw$est_runs[, , l, m, 1:2], c(8, 2, 2)); H <- rowMeans(Er, dims = 2L); dv <- apply(Er, c(1, 2), stats::var)
     P <- mean((H[, 1] - H[, 2])^2 / 2); C <- (1 / 2 - 1 / 5) * mean((dv[, 1] + dv[, 2]) / 2)
     expect_equal(d$W, P - C, tolerance = 1e-10); expect_equal(d$run_share, C / P, tolerance = 1e-10)
-    cr <- cvvar:::.cross_run_critical(8, 2, C / P, sum(d$df_terms[c("monte_carlo_kappa", "sampling_W")]))
-    expect_identical(d$interval, "cross-run"); expect_equal(d$crit, cr$crit, tolerance = 1e-10)
+    cr <- cvvar:::.derived_critical(8, 2, C / P, sum(d$df_terms[c("monte_carlo_kappa", "sampling_W")]))
+    expect_identical(d$interval, "derived"); expect_equal(d$crit, cr$crit, tolerance = 1e-10)
     expect_equal(d$t, stats::qt(0.975, d$df), tolerance = 1e-12)                       # the t quantile is kept beside it
     x <- cvvar:::.line_inputs(r, l, m, 8L, 9L, 2L)
     e <- cvvar:::.interval_line_r(r, m, d, x$H, x$s2, d$W, FALSE, 0.05, crit = cr$crit)

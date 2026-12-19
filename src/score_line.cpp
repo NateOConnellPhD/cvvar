@@ -92,7 +92,7 @@ void sort2(double x0, double x1, double& lo, double& hi) {
 // .interval_line(): the interval on the power scale at theta-hat (raw Wald when `any_null` is set or the scale is
 // undefined), clipped to the metric's range. haven_score() does not set `any_null`: a null fit enters like any other. Returns its fields in the order the R code set
 // them on the line: t, C_hat, theta_hat, scale, theta, lower, upper. The critical value `t` is the t quantile at `nu`,
-// or `crit` when it is given (the Cross-run critical value, R/score.R .cross_run_critical()).
+// or `crit` when it is given (the derived critical value, R/score.R .derived_critical()).
 // [[Rcpp::export(.interval_cpp)]]
 Rcpp::List interval_cpp(double Rh, double V, double nu, const Rcpp::NumericVector& H1, const Rcpp::NumericVector& H2,
                         const Rcpp::NumericVector& s1, const Rcpp::NumericVector& s2, int h, double W, double at, double sg,

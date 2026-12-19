@@ -17,7 +17,7 @@
 ## With L < R (Cross-run HAVEN) the half-sample statistic is W = P - C, with P the mean over sweeps of half the squared
 ## difference of the two halves' means and C the mean correction, and the squared radius is
 ##     kappa-hat * P * psi(u) * {1 + c1 (s2_K + s2_W)},    u = C / P,
-## (.cross_run_critical()): psi and c1 are closed forms in the number of sweeps and of runs on each half, s2_K is the
+## (.derived_critical()): psi and c1 are closed forms in the number of sweeps and of runs on each half, s2_K is the
 ## Monte Carlo term of the ratio and s2_W the sampling term of the working degrees of freedom. On sqrt(W kappa-hat) the
 ## critical value is sqrt[psi(u) {1 + c1 (s2_K + s2_W)} / (1 - u)]. At u = 0 it agrees with the t quantile to first
 ## order in the two terms.
@@ -40,27 +40,29 @@
 #'   `aux_runs = R` can be scored at 2 as well, which gives the two-run estimate
 #'   from the same fits; that needs each run's contributions, kept for the first
 #'   two runs of the first `keep_first` sweeps.
-#' @param cross_run_rule A line scored from fewer runs on each half than `R`
-#'   (Cross-run HAVEN) takes the Cross-run critical value: the squared radius
-#'   is `kappa * P * psi(u) * (1 + c1 * (s2_K + s2_W))`, with `P` the mean
-#'   over splits of half the squared difference of the two halves' means, `u`
-#'   the share of `P` that the run correction removes, `s2_K` the Monte Carlo
-#'   term of the working model's ratio and `s2_W` the sampling term; `psi` and
-#'   `c1` are closed forms in the number of splits and of runs on each half.
-#'   `FALSE` gives every line the t quantile at the working degrees of
-#'   freedom. A line scored from all `R` runs (direct HAVEN) takes the t
-#'   quantile either way.
+#' @param critical `"derived"` (the default) gives every line the derived
+#'   critical value: the squared radius is
+#'   `kappa * P * psi(u) * (1 + c1 * (s2_K + s2_W))`, with `P` the mean over
+#'   splits of half the squared difference of the two halves' means, `u` the
+#'   share of `P` that the run correction removes, `s2_K` the Monte Carlo term
+#'   of the working model's ratio and `s2_W` the sampling term; `psi` and `c1`
+#'   are closed forms in the number of splits and of runs on each half. A line
+#'   scored from all `R` runs (direct HAVEN) has no run correction: `u` is 0
+#'   and its critical value is the t quantile at the number of splits times
+#'   `sqrt(1 + c1 * (s2_K + s2_W))`. `"t"` gives every line the t quantile at
+#'   the working degrees of freedom.
 #' @return An object of class `haven_score`: `lines`, one row per model and
 #'   metric, and `details`, every piece of every line. In `lines`, `crit` is
 #'   the critical value applied to the standard error and `interval` names it
-#'   (`"t"` or `"cross-run"`); `df` is the working degrees of freedom;
+#'   (`"derived"` or `"t"`); `df` is the working degrees of freedom;
 #'   `lower_t` and `upper_t` are the interval at the t quantile, equal to
 #'   `lower` and `upper` when `interval` is `"t"`; `run_share` is `u`, 0 for
 #'   direct HAVEN.
 #' @export
 haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, check = FALSE, S = NULL, aux_runs = NULL,
-                        cross_run_rule = TRUE) {
+                        critical = c("derived", "t")) {
   if (!inherits(runs, "haven_runs")) stop("`runs` must come from haven_runs().", call. = FALSE)
+  critical <- match.arg(critical)
   Lg <- .aux_of(runs)
   Lr <- if (is.null(aux_runs)) Lg else as.integer(aux_runs)
   if (Lr != Lg && (length(Lr) != 1L || is.na(Lr) || Lr < 2L || Lr > Lg))
@@ -74,14 +76,14 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
   if (is.null(runs$perms)) runs$perms <- list(.rrng_perms(task_seed(runs$seed, "split_perm"), runs$n, runs$B))
   det <- list()
   for (l in runs$models) for (m in runs$metrics) {
-    d <- .score_line(runs, l, m, B, RQ, alpha, Lr, isTRUE(cross_run_rule))
+    d <- .score_line(runs, l, m, B, RQ, alpha, Lr, critical == "derived")
     if (depth >= 4L || check) d <- .score_depth(runs, l, m, d, B, RQ, S, depth, check, alpha)
     d$wm_check <- .wm_check(d$estimate, .line_inputs(runs, l, m, 1L, RQ, Lr, synthetic_only = TRUE)$Rs)
     d$wm_z <- d$wm_check$z
     det[[paste(l, m, sep = "_")]] <- d
   }
   structure(list(lines = .lines_frame(det), details = det, budget = list(B = B, RQ = RQ, S = S), alpha = alpha, depth = depth, aux_runs = Lr,
-                 cross_run_rule = isTRUE(cross_run_rule)),
+                 critical = critical),
             class = "haven_score")
 }
 
@@ -100,7 +102,7 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
 ## One row per line: the column, and the field of the line's details it holds. split_noise is the sample variance of
 ## the R runs on the full data, the split noise of one run; it is reported and enters nothing. null_runs: some run on
 ## the full data or on a half had a fold with constant held-out predictions. crit: the critical value applied to the
-## standard error, and interval which one it is ("t": the t quantile at df; "cross-run": .cross_run_critical());
+## standard error, and interval which one it is ("derived": .derived_critical(); "t": the t quantile at df);
 ## lower_t, upper_t: the interval at the t quantile; run_share: u = C / P, the share of the mean squared half
 ## difference that the run correction removes (0 with no correction).
 .LINE_COLS <- c(model = "model", metric = "metric", estimate = "estimate", variance = "V_haven", lower = "lower", upper = "upper",
@@ -258,16 +260,21 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
   .critical_line(runs, m, d, x, alpha, rule, .interval_line_r)
 }
 
-## The Cross-run critical value (O'Connell and Speiser, 2026, Cross-run HAVEN). B sweeps, L runs on each half, so the
-## mean squared half difference P has B terms and the run correction C has m = 2 B (L - 1) degrees of freedom. With
-## a = t_{B, 1 - alpha/2}^2,
+## The derived critical value (O'Connell and Speiser, 2026), one rule for direct and Cross-run HAVEN. B sweeps, L runs on
+## each half, so the mean squared half difference P has B terms and the run correction C has m = 2 B (L - 1) degrees
+## of freedom. With a = t_{B, 1 - alpha/2}^2,
 ##     psi(u) = a + b u + c u^2,   b = -a (B - 1) / (B + a),   c = a (B - 1) (m + B - 1) {B + a (B - 2)} / {2 (m + 2) (B + a)^3},
 ##     c1 = 1/4 + a (B + 1) / {4 (B + a)},
 ## and the squared radius is kappa-hat P psi(u) {1 + c1 s2}, u = C / P, s2 the sum of the Monte Carlo term of the ratio
-## and the sampling term. psi makes the coverage free of the split-noise share to second order in it; c1 does the same
-## for the errors of the ratio and of the all-sweep statistic. Returned: the pieces, and `crit`, the critical value on
-## sqrt(W kappa-hat), W = P - C: sqrt[psi(u) (1 + c1 s2) / (1 - u)]. At u = 0 and s2 = 0 it is the t quantile at B.
-.cross_run_critical <- function(B, L, u, s2, alpha = 0.05) {
+## and the sampling term. psi makes the coverage free of the split-noise share to second order in it. The factor
+## 1 + c1 s2 answers for the errors of the ratio and of the all-sweep statistic. For an independent multiplier error
+## of mean one and relative variance v, the exact squared critical value at u = 0 is a {1 + c1 v + c2 v^2 + ...}: c1 is
+## the same whatever the law of the error; c2 depends on the law (at B = 100 and 95%, about 0.01 for a lognormal error
+## and about 1.08 for a gamma error), and is not carried here. The sweep uncertainty is in a = t_B^2 and so is not part
+## of s2. Returned: the pieces, and `crit`, the critical value on sqrt(W kappa-hat), W = P - C:
+## sqrt[psi(u) (1 + c1 s2) / (1 - u)]. With all R runs on each half (direct HAVEN) nothing is corrected: u = 0,
+## psi = a, and crit = t_B sqrt(1 + c1 s2). At u = 0 and s2 = 0 it is the t quantile at B.
+.derived_critical <- function(B, L, u, s2, alpha = 0.05) {
   m <- 2 * B * (L - 1); a <- stats::qt(1 - alpha / 2, B)^2
   b <- -a * (B - 1) / (B + a)
   c2 <- a * (B - 1) * (m + B - 1) * (B + a * (B - 2)) / (2 * (m + 2) * (B + a)^3)
@@ -278,20 +285,21 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
 
 ## The critical value of a scored line and the interval it gives. Every line gets crit, interval, lower_t, upper_t
 ## and run_share (NA when the line has no variance). The line arrives with the interval at the t quantile of its
-## working degrees of freedom. With corrected squares (fewer runs on each half than R) and `rule`, the interval is
-## formed again at the Cross-run critical value, on the same scale, by `interval_fun` (.interval_line() or its R code).
+## working degrees of freedom, which is kept as lower_t and upper_t. With `rule`, the interval is formed again at the
+## derived critical value, on the same scale, by `interval_fun` (.interval_line() or its R code): with corrected
+## squares (fewer runs on each half than R) at the share u = C / P that the correction removes, and with all R runs
+## on each half (nothing corrected) at u = 0.
 .critical_line <- function(runs, m, d, x, alpha, rule, interval_fun) {
   d$crit <- NA_real_; d$interval <- NA_character_; d$lower_t <- NA_real_; d$upper_t <- NA_real_; d$run_share <- NA_real_
   if (!isTRUE(d$exists)) return(d)
-  d$crit <- d$t; d$interval <- "t"; d$lower_t <- d$lower; d$upper_t <- d$upper; d$run_share <- 0
-  if (x$cc == 0) return(d)
-  C <- mean(x$cw); P <- d$W + C; u <- C / P; tt <- d$df_terms
-  cr <- .cross_run_critical(d$B, d$aux_runs, u, tt[["monte_carlo_kappa"]] + tt[["sampling_W"]], alpha)
+  d$crit <- d$t; d$interval <- "t"; d$lower_t <- d$lower; d$upper_t <- d$upper
+  C <- if (x$cc == 0) 0 else mean(x$cw); P <- d$W + C; u <- C / P; tt <- d$df_terms
+  cr <- .derived_critical(d$B, d$aux_runs, u, tt[["monte_carlo_kappa"]] + tt[["sampling_W"]], alpha)
   d$run_share <- u
-  d$cross_run <- c(list(P = P, C = C, u = u, s2_K = tt[["monte_carlo_kappa"]], s2_W = tt[["sampling_W"]]), cr)
+  d$critical <- c(list(P = P, C = C, u = u, s2_K = tt[["monte_carlo_kappa"]], s2_W = tt[["sampling_W"]]), cr)
   if (!rule || !is.finite(cr$crit)) return(d)
   e <- interval_fun(runs, m, d, x$H, x$s2, d$W, FALSE, alpha, crit = cr$crit)
-  d$lower <- e$lower; d$upper <- e$upper; d$crit <- cr$crit; d$interval <- "cross-run"
+  d$lower <- e$lower; d$upper <- e$upper; d$crit <- cr$crit; d$interval <- "derived"
   d
 }
 
@@ -395,7 +403,7 @@ print.haven_score <- function(x, ...) {
     if (!r$exists) { cat(sprintf("%s, %s: %sno interval (%s)\n", r$model, r$metric, if (is.finite(r$estimate)) sprintf("%.5g, ", r$estimate) else "", r$reason)); next }
     cat(sprintf("%s, %s: %.5g, SE %.4g, %g%% interval [%.5g, %.5g], %s, scale %s%s\n", r$model, r$metric, r$estimate, sqrt(r$variance),
                 100 * (1 - x$alpha), r$lower, r$upper,
-                if (identical(r$interval, "cross-run")) sprintf("Cross-run critical value %.3f", r$crit) else sprintf("df %.1f", r$df),
+                if (identical(r$interval, "derived")) sprintf("critical value %.3f", r$crit) else sprintf("t quantile at df %.1f", r$df),
                 r$scale, if (isTRUE(r$null_runs)) ", null runs" else ""))
   }
   invisible(x)

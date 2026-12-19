@@ -18,9 +18,10 @@
 ##   dataset) is evaluated for every model in every cell. Direct HAVEN (all R0 runs on each half and synthetic dataset)
 ##   is evaluated too for logistic/linear regression, 7-NN and the tree at every n, and for the lasso and the forest
 ##   at n < 250, from the same fits: the R0 runs are made once and the two-run estimate uses the first two.
-##   The interval of a two-run line uses the Cross-run critical value, and its coverage is tabled next to the coverage
-##   of the same line at the t quantile. Datasets run with an earlier cvvar hold the t interval alone: score them again
-##   from their stored runs with options(cvvar.sim_run = FALSE, cvvar.sim_rescore = TRUE), which fits nothing.
+##   Every interval uses the derived critical value (for direct HAVEN at no run share), and its coverage is tabled next
+##   to the coverage of the same line at the t quantile of its working degrees of freedom. Datasets run with an earlier
+##   cvvar hold that version's interval: score them again from their stored runs with
+##   options(cvvar.sim_run = FALSE, cvvar.sim_rescore = TRUE), which fits nothing.
 ##   Change the rules before sourcing, e.g. options(cvvar.sim_design = list(direct_below_n = 500L)); see jobs.R.
 ## What it writes, in OUT_DIR inside SIM_DIR: truth_batches/, truth/ (one file per cell), datasets/ (one file per dataset,
 ## with the raw runs of each group of models, the scored lines of each estimator and the cvvar version and commit), and
@@ -96,8 +97,8 @@ if (is.null(D)) { cat("No finished dataset yet.\n") } else {
     T <- TB[[part]]
     show(T$scenarios, paste(part, "grid: coverage and variance ratios by estimator, lines with and without null runs"))
     show(T$paired, paste(part, ": direct against two-repetition HAVEN on the same datasets and fits, by row"))
-    show(T$critical_summary, paste(part, ": two-repetition HAVEN, coverage at the Cross-run critical value and at the t quantile, by model and metric over their rows"))
-    show(T$critical, paste(part, ": two-repetition HAVEN, coverage at the Cross-run critical value and at the t quantile, by row"))
+    show(T$critical_summary, paste(part, ": coverage at the derived critical value and at the t quantile, by estimator, model and metric over their rows"))
+    show(T$critical, paste(part, ": coverage at the derived critical value and at the t quantile, by row and estimator"))
     un <- if (!is.null(T$rows)) T$rows[T$rows$unavailable > 0, c("row", "estimator", "n", "model", "metric", "split_share", "datasets", "unavailable", "unavailable_reason"), drop = FALSE]
     show(un, paste(part, ": rows with lines that have no variance, by row and estimator"))
     show(T$scaling, paste(part, ": the working model's ratio against h/n, two-repetition HAVEN (rows without null runs, >= 30 datasets)"))
