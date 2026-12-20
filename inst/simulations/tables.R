@@ -71,6 +71,10 @@ sim_collect <- function(dir, rescore = FALSE, workers = 1L) {
         ## the working model that made the line, and the products its mean holds (wm_haven(expand = TRUE))
         ex <- rr$working_model$expand
         d$wm <- if (is.null(x$wm)) "haven" else x$wm; d$wm_terms <- if (is.null(ex)) NA_integer_ else nrow(ex$pairs); d$wm_search <- if (is.null(ex)) NA_character_ else ex$status
+        ## and the covariance mixture of its covariates (wm_haven(mixture = TRUE)): pairs entered, amplitude, status
+        mx <- rr$working_model$xgen$mix
+        d$wm_mix_pairs <- if (is.null(mx)) NA_integer_ else if (is.null(mx$steps)) 0L else nrow(mx$steps)
+        d$wm_mix_amplitude <- if (is.null(mx) || is.null(mx$amplitude)) NA_real_ else mx$amplitude; d$wm_mix <- if (is.null(mx)) NA_character_ else mx$status
         hsl <- lapply(det, function(z) cvvar:::.hs_line(rr, z))
         hsf <- function(f) vapply(hsl, function(z) if (is.null(z)) NA_real_ else z[[f]], 0)
         d$hs <- hsf("variance"); d$hs_df <- hsf("df"); d$hs_lower <- hsf("lower"); d$hs_upper <- hsf("upper")

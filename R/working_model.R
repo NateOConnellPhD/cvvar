@@ -38,6 +38,16 @@
 #' columns number at least the observations less one, or when no residual
 #' degree of freedom is left. Binary and count outcomes are not changed.
 #'
+#' With `mixture = TRUE` (experimental) the covariates of a continuous or
+#' positive outcome's working model are drawn from a mixture: the latent
+#' normal residuals of the continuous covariates have covariance `C + D` or
+#' `C - D`, each for half of the rows, with `C` the fitted covariance and `D`
+#' found by a forward search over pairs of covariates and scaled by an
+#' estimated amplitude. The marginal distributions and the covariance are
+#' those of the fitted generator; pairs of covariates may now be extreme
+#' together without being correlated. Where the search enters no pair the
+#' covariates are drawn as before.
+#'
 #' `wm_ridge()` is a simpler working model: the ridge
 #' probability for a binary outcome, and the ridge mean with normal errors of
 #' constant variance for a continuous one.
@@ -51,13 +61,16 @@
 #'   the ridge penalty (5 repetitions of 5-fold by default).
 #' @param expand Search for products and squares of the covariates to add to
 #'   the working mean of a continuous or positive outcome (see Details).
+#' @param mixture Search for a covariance mixture for the covariates of a
+#'   continuous or positive outcome's working model (see Details).
 #' @return An object of class `cv_working_model`.
 #' @export
 wm_haven <- function(smooth = TRUE, Rc = 40L, s_grid = c(0.5, 0.7, 0.85, 1, 1.2, 1.5, 2, 2.5, 3, 4),
-                     floor = 1e-8, ridge_rep = 5L, ridge_folds = 5L, expand = FALSE) {
-  structure(list(name = paste0(if (smooth) "haven" else "haven (no smoothing)", if (isTRUE(expand)) ", expanded mean" else ""), type = "haven", smooth = isTRUE(smooth),
+                     floor = 1e-8, ridge_rep = 5L, ridge_folds = 5L, expand = FALSE, mixture = FALSE) {
+  structure(list(name = paste0(if (smooth) "haven" else "haven (no smoothing)", if (isTRUE(expand)) ", expanded mean" else "", if (isTRUE(mixture)) ", covariance mixture" else ""),
+                 type = "haven", smooth = isTRUE(smooth),
                  Rc = as.integer(Rc), s_grid = s_grid, floor = floor, ridge_rep = as.integer(ridge_rep), ridge_folds = as.integer(ridge_folds),
-                 expand = isTRUE(expand)),
+                 expand = isTRUE(expand), mixture = isTRUE(mixture)),
             class = "cv_working_model")
 }
 
@@ -108,6 +121,8 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
 .wm_fit <- function(wm, X, y, binary, base, calibrate = TRUE, kind = if (binary) "binary" else "real") {
   t0 <- proc.time()[["elapsed"]]
   xg <- .xgen_fit(X, seed = task_seed(base, "xgen"))
+  ## mixture = TRUE: a covariance mixture for the latent residuals of the continuous covariates (R/xgen_mix.R)
+  if (isTRUE(wm$mixture) && wm$type == "haven" && kind %in% c("real", "positive")) xg$mix <- .xgen_mix_fit(xg, X)
   out <- list(wm = wm, binary = binary, kind = kind, xgen = xg, n = nrow(X))
   if (kind == "positive") y <- log(y)
   if (kind == "count") {
@@ -298,16 +313,20 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
   Esm <- if (!is.null(sm)) .on_stream(seeds[["x"]], matrix(stats::rnorm(m * length(sm$cont_idx)), m, length(sm$cont_idx))) else matrix(0, 0, 0)
   kind <- if (is.null(fw$kind)) if (fw$binary) "binary" else "real" else fw$kind
   e0 <- if (!is.null(sm) && kind %in% c("real", "positive") && fw$wm$type != "ridge") .on_stream(seeds[["e"]], stats::rnorm(m)) else numeric(0)
+  if (isTRUE(fw$xgen$mix$active)) fw$xgen$mix$u <- .mix_signs(seeds[["s"]], m)                   # the rows' signs in the covariance mixture
   .wm_add_extra(fw, .wm_draw_cpp(fw, as.integer(m), Esm, e0, .MIN_CASES, 200L))
 }
 
-## Synthetic dataset i of a dataset with seed `base`.
-.wm_synthetic <- function(fw, m, base, i)
+## Synthetic dataset i of a dataset with seed `base`. With a covariance mixture each row's sign is a uniform drawn on
+## a stream of its own, so every other draw is the same as without the mixture.
+.wm_synthetic <- function(fw, m, base, i) {
+  if (isTRUE(fw$xgen$mix$active)) fw$xgen$mix$u <- .mix_signs(task_seed(base, "mix_sign", i), m)
   .wm_add_extra(fw, .wm_synthetic_cpp(fw, as.integer(m), task_seed(base, "syn_data", i), task_seed(base, "smooth_x", i, 1), task_seed(base, "smooth_e", i, 1), .MIN_CASES, 200L))
+}
 ## the R code of .wm_synthetic(), kept for checking
 .wm_synthetic_r <- function(fw, m, base, i) {
   .set_task_seed(task_seed(base, "syn_data", i))
-  .wm_draw(fw, m, c(x = task_seed(base, "smooth_x", i, 1), e = task_seed(base, "smooth_e", i, 1)))
+  .wm_draw(fw, m, c(x = task_seed(base, "smooth_x", i, 1), e = task_seed(base, "smooth_e", i, 1), s = task_seed(base, "mix_sign", i)))
 }
 
 

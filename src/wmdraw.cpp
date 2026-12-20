@@ -79,10 +79,35 @@ template <class G> Rcpp::NumericMatrix draw_covariates_g(const Rcpp::List& xg, i
   // plus E %*% chol(Sigma), E filled by column
   std::vector<double> E((std::size_t) m * q); for (std::size_t t = 0; t < E.size(); ++t) E[t] = g.norm_rand();
   std::vector<double> S;
+  // A covariance mixture (xg$mix, R/xgen_mix.R, with one uniform per row in mix$u): the latent residuals U = E %*%
+  // chol(Sigma) are kept, and in the columns mix$j a row's residual u is changed by u %*% Mpos (its uniform below one
+  // half) or u %*% Mneg. Without a mixture the residuals are added to the mean as they are made.
+  bool mixed = false; Rcpp::NumericMatrix Mpos, Mneg; Rcpp::IntegerVector mj; Rcpp::NumericVector mu;
+  if (xg.containsElementNamed("mix") && !Rf_isNull(xg["mix"])) {
+    const Rcpp::List mx = xg["mix"];
+    if (mx.containsElementNamed("active") && Rcpp::as<bool>(mx["active"]) && mx.containsElementNamed("u") && !Rf_isNull(mx["u"])) {
+      mu = Rcpp::as<Rcpp::NumericVector>(mx["u"]);
+      if (mu.size() == m) { Mpos = Rcpp::as<Rcpp::NumericMatrix>(mx["Mpos"]); Mneg = Rcpp::as<Rcpp::NumericMatrix>(mx["Mneg"]); mj = Rcpp::as<Rcpp::IntegerVector>(mx["j"]);
+                            mixed = Mpos.nrow() == q && Mneg.nrow() == q && Mpos.ncol() == mj.size() && Mneg.ncol() == mj.size(); }
+    }
+  }
+  std::vector<double> U; if (mixed) U.assign((std::size_t) m * q, 0.0);
   for (int k0 = 0; k0 < q; k0 += KB) {
     const int kb = std::min(KB, q - k0);
     colprod_block(E.data(), m, q, [&](int j, int k) { return Cs(j, k); }, k0, kb, S);
-    for (int c = 0; c < kb; ++c) { double* zk = Z.data() + (std::size_t) m * (k0 + c); const double* sc = S.data() + (std::size_t) m * c; for (int i = 0; i < m; ++i) zk[i] += sc[i]; }
+    for (int c = 0; c < kb; ++c) {
+      double* zk = (mixed ? U.data() : Z.data()) + (std::size_t) m * (k0 + c); const double* sc = S.data() + (std::size_t) m * c;
+      for (int i = 0; i < m; ++i) zk[i] += sc[i];
+    }
+  }
+  if (mixed) {
+    const int kk = mj.size(); std::vector<double> dl((std::size_t) m * kk, 0.0);
+    for (int c = 0; c < kk; ++c) for (int a = 0; a < q; ++a) {
+      const double wp = Mpos(a, c), wn = Mneg(a, c); const double* ua = U.data() + (std::size_t) m * a; double* dc = dl.data() + (std::size_t) m * c;
+      for (int i = 0; i < m; ++i) dc[i] += ua[i] * (mu[i] < 0.5 ? wp : wn);
+    }
+    for (int c = 0; c < kk; ++c) { double* uc = U.data() + (std::size_t) m * (mj[c] - 1); const double* dc = dl.data() + (std::size_t) m * c; for (int i = 0; i < m; ++i) uc[i] += dc[i]; }
+    for (std::size_t t = 0; t < U.size(); ++t) Z[t] += U[t];
   }
   for (int b = 0; b < (int) bin_idx.size(); ++b) for (int i = 0; i < m; ++i) X(i, bin_idx[b] - 1) = Dr[i + (std::size_t) m * b];
   for (int k = 0; k < (int) cont_idx.size(); ++k) {

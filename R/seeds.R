@@ -42,7 +42,7 @@ safe_seed <- function(x) {
 ## codes for hashed stages; append only, never renumber
 .SEED_CODES <- c(smooth_x = 1L, smooth_e = 2L, layer_perm = 3L, layer_block = 4L,
                  syn_layer_perm = 5L, syn_layer_block = 6L, mc_draws = 7L,
-                 full_folds = 8L, model = 9L, truth = 10L, procedure_run = 11L)
+                 full_folds = 8L, model = 9L, truth = 10L, procedure_run = 11L, mix_sign = 12L)
 
 #' Seed of one task
 #'

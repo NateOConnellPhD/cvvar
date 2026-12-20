@@ -46,7 +46,7 @@ inline int task(double b, const std::string& stage, double i = 0, double j = 0, 
   if (stage == "syn_split") return safe_seed(b + 3200001 + i);
   if (stage == "syn_half") return safe_seed(b + 3400000 + 2 * i + j);
   int code = stage == "smooth_x" ? 1 : stage == "smooth_e" ? 2 : stage == "layer_perm" ? 3 : stage == "layer_block" ? 4 : stage == "syn_layer_perm" ? 5 :
-             stage == "syn_layer_block" ? 6 : stage == "mc_draws" ? 7 : stage == "full_folds" ? 8 : stage == "model" ? 9 : stage == "truth" ? 10 : stage == "procedure_run" ? 11 : -1;
+             stage == "syn_layer_block" ? 6 : stage == "mc_draws" ? 7 : stage == "full_folds" ? 8 : stage == "model" ? 9 : stage == "truth" ? 10 : stage == "procedure_run" ? 11 : stage == "mix_sign" ? 12 : -1;
   if (code < 0) return -1;
   return hash(b, code, i, j, k);
 }

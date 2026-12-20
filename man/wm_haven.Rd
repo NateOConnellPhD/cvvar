@@ -12,7 +12,8 @@ wm_haven(
   floor = 1e-08,
   ridge_rep = 5L,
   ridge_folds = 5L,
-  expand = FALSE
+  expand = FALSE,
+  mixture = FALSE
 )
 
 wm_ridge(ridge_rep = 5L, ridge_folds = 10L)
@@ -32,6 +33,9 @@ the ridge penalty (5 repetitions of 5-fold by default).}
 
 \item{expand}{Search for products and squares of the covariates to add to
 the working mean of a continuous or positive outcome (see Details).}
+
+\item{mixture}{Search for a covariance mixture for the covariates of a
+continuous or positive outcome's working model (see Details).}
 }
 \value{
 An object of class \code{cv_working_model}.
@@ -66,6 +70,16 @@ search; the variance function stays on the original covariates and the
 residuals are those of the new mean. Nothing is searched when the covariate
 columns number at least the observations less one, or when no residual
 degree of freedom is left. Binary and count outcomes are not changed.
+
+With \code{mixture = TRUE} (experimental) the covariates of a continuous or
+positive outcome's working model are drawn from a mixture: the latent
+normal residuals of the continuous covariates have covariance \code{C + D} or
+\code{C - D}, each for half of the rows, with \code{C} the fitted covariance and \code{D}
+found by a forward search over pairs of covariates and scaled by an
+estimated amplitude. The marginal distributions and the covariance are
+those of the fitted generator; pairs of covariates may now be extreme
+together without being correlated. Where the search enters no pair the
+covariates are drawn as before.
 
 \code{wm_ridge()} is a simpler working model: the ridge
 probability for a binary outcome, and the ridge mean with normal errors of
