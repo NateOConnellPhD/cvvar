@@ -24,6 +24,20 @@
 #' `smooth = TRUE` the continuous covariates and the error draw are smoothed
 #' with bandwidth `n^(-1/3)`, keeping their means, variances and correlations.
 #'
+#' With `expand = TRUE` (experimental) the working mean of a continuous or
+#' positive outcome may also hold products and squares of the covariates. They
+#' are chosen by a forward search over the products and squares of the
+#' centered covariates, after the main effects are removed from the outcome and
+#' from every candidate: the candidate with the largest share `delta` of the
+#' remaining residual sum of squares enters while
+#' `-d * log(1 - delta) > log(n) + 2 * log(D)`, with `d` the residual degrees
+#' of freedom at that step and `D` the number of candidates. The ridge mean is
+#' then fitted to the covariates and the chosen terms with the same penalty
+#' search; the variance function stays on the original covariates and the
+#' residuals are those of the new mean. Nothing is searched when the covariate
+#' columns number at least the observations less one, or when no residual
+#' degree of freedom is left. Binary and count outcomes are not changed.
+#'
 #' `wm_ridge()` is a simpler working model: the ridge
 #' probability for a binary outcome, and the ridge mean with normal errors of
 #' constant variance for a continuous one.
@@ -35,12 +49,15 @@
 #'   before the logarithm of the variance function, only so that it exists.
 #' @param ridge_rep,ridge_folds Repetitions and folds of the CV that chooses
 #'   the ridge penalty (5 repetitions of 5-fold by default).
+#' @param expand Search for products and squares of the covariates to add to
+#'   the working mean of a continuous or positive outcome (see Details).
 #' @return An object of class `cv_working_model`.
 #' @export
 wm_haven <- function(smooth = TRUE, Rc = 40L, s_grid = c(0.5, 0.7, 0.85, 1, 1.2, 1.5, 2, 2.5, 3, 4),
-                     floor = 1e-8, ridge_rep = 5L, ridge_folds = 5L) {
-  structure(list(name = if (smooth) "haven" else "haven (no smoothing)", type = "haven", smooth = isTRUE(smooth),
-                 Rc = as.integer(Rc), s_grid = s_grid, floor = floor, ridge_rep = as.integer(ridge_rep), ridge_folds = as.integer(ridge_folds)),
+                     floor = 1e-8, ridge_rep = 5L, ridge_folds = 5L, expand = FALSE) {
+  structure(list(name = paste0(if (smooth) "haven" else "haven (no smoothing)", if (isTRUE(expand)) ", expanded mean" else ""), type = "haven", smooth = isTRUE(smooth),
+                 Rc = as.integer(Rc), s_grid = s_grid, floor = floor, ridge_rep = as.integer(ridge_rep), ridge_folds = as.integer(ridge_folds),
+                 expand = isTRUE(expand)),
             class = "cv_working_model")
 }
 
@@ -106,7 +123,16 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
     rg <- .ridge_binary(X, y, wm$ridge_rep, wm$ridge_folds, task_seed(base, "wm_ridge"))
     out$ridge <- rg; out$theta <- rg$theta
   } else {
-    rg <- .ridge_continuous(X, y, wm$ridge_rep, wm$ridge_folds, task_seed(base, "wm_ridge"))
+    ## expand = TRUE: the ridge mean is fitted to the covariates and the products the search chose (.wm_mean_terms()).
+    ## The slopes of the covariates stay in ridge$beta and the slopes of the products go to expand$gamma, so that
+    ## every use of ridge$beta with the covariates alone is unchanged and the products are added where the mean is used.
+    ex <- if (isTRUE(wm$expand) && wm$type == "haven") .wm_mean_terms(X, y) else NULL
+    rg <- .ridge_continuous(if (length(ex$pairs)) cbind(X, .wm_products(ex, X)) else X, y, wm$ridge_rep, wm$ridge_folds, task_seed(base, "wm_ridge"))
+    if (!is.null(ex)) {
+      p <- ncol(X); b <- as.numeric(rg$beta); ex$gamma <- b[-seq_len(p)]
+      if (length(ex$gamma)) rg$beta <- if (is.matrix(rg$beta)) rg$beta[seq_len(p), , drop = FALSE] else b[seq_len(p)]
+      out$expand <- ex
+    }
     out$ridge <- rg
   }
   t_ridge <- proc.time()[["elapsed"]] - t0
@@ -200,7 +226,7 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
 ## wm_haven(), continuous outcome.
 .wm_haven_continuous <- function(out, X, y, base) {
   wm <- out$wm; rg <- out$ridge
-  e <- y - rg$beta0 - drop(X %*% rg$beta); e2 <- e^2; fl <- wm$floor * mean(e2); le <- log(pmax(e2, fl))
+  e <- y - rg$beta0 - drop(X %*% rg$beta) - .wm_extra_mean(out$expand, X); e2 <- e^2; fl <- wm$floor * mean(e2); le <- log(pmax(e2, fl))
   vm <- .ridge_continuous(X, le, wm$ridge_rep, wm$ridge_folds, task_seed(base, "wm_obs_cv"))
   gi <- vm$beta0 + drop(X %*% vm$beta); c2 <- rg$sigma^2 / mean(exp(gi)); sig_i <- sqrt(c2 * exp(gi))
   u <- e / sig_i; u <- (u - mean(u)) / stats::sd(u)
@@ -208,6 +234,57 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
   out$calibration <- list(r2 = 1 - vm$cv_mse / mean((le - mean(le))^2), kurt_u = .kurt(u), kurt_e = .kurt(e), lambda_v = vm$lambda, df_v = vm$df, vm_ok = vm$ok,
                           n_floored = sum(e2 < fl), sigma_const = rg$sigma, sig_sd_over_mean = stats::sd(sig_i) / mean(sig_i))
   out
+}
+
+## wm_haven(expand = TRUE): products and squares of the covariates for the working mean of a continuous outcome.
+## X: the encoded covariates (numeric matrix, no intercept); y: the outcome the working model is fitted to (the log of
+## a positive outcome). The covariates are centered and scaled by their SD (divisor n); the candidates are the products
+## of two of them and their squares, the square of a two-valued column left out, each centered. The main effects are
+## removed from the outcome and from every candidate, and the candidate with the largest share of the remaining
+## residual sum of squares enters while  -d log(1 - share) > log(n) + 2 log(D),  d the residual degrees of freedom at
+## that step and D the number of candidates; the entered term is then removed from the outcome and the candidates.
+## The candidates are formed one covariate at a time, so no n x p(p + 1)/2 matrix is held.
+## Returns list(mu, pairs, status): the covariates' means, the chosen pairs of columns (k x 2, in the order chosen) and
+## "selected", "none", "wide" (p + 1 >= n: not searched), "no residual df" or "no candidate".
+.wm_mean_terms <- function(X, y) {
+  n <- nrow(X); p <- ncol(X); mu <- colMeans(X)
+  ij <- matrix(integer(0), 0L, 2L, dimnames = list(NULL, c("first", "second")))
+  out <- function(status) list(mu = mu, pairs = ij, status = status)
+  if (p == 0L) return(out("no candidate"))
+  if (p + 1L >= n) return(out("wide"))
+  z <- sweep(X, 2L, mu); sc <- sqrt(colMeans(z^2)); sc[sc == 0] <- 1; z <- sweep(z, 2L, sc, "/")
+  sv <- svd(z, nv = 0L); U <- sv$u[, sv$d > max(sv$d) * max(n, p) * .Machine$double.eps, drop = FALSE]
+  d <- n - 1L - ncol(U); if (d <= 1L) return(out("no residual df"))
+  e <- as.numeric(y) - mean(y); if (ncol(U)) e <- e - drop(U %*% crossprod(U, e))
+  two <- apply(X, 2L, function(v) all(v == min(v) | v == max(v)))
+  D <- p * (p + 1) / 2 - sum(two); if (!D) return(out("no candidate"))
+  penalty <- log(n) + 2 * log(D)
+  while (d > 1L) {
+    rss <- sum(e^2); if (rss <= 0) break
+    best <- 0; pair <- NULL; v <- NULL
+    for (a in seq_len(p)) {
+      start <- a + as.integer(two[a]); if (start > p) next
+      b <- seq.int(start, p)
+      h <- z[, a] * z[, b, drop = FALSE]; h <- sweep(h, 2L, colMeans(h)); if (ncol(U)) h <- h - U %*% crossprod(U, h)
+      ss <- colSums(h^2); ss[ss <= 1e-18] <- Inf
+      gain <- as.numeric(crossprod(e, h))^2 / ss; j <- which.max(gain)
+      if (gain[j] > best) { best <- gain[j]; pair <- c(a, b[j]); v <- h[, j] / sqrt(ss[j]) }
+    }
+    if (is.null(pair) || best <= rss * (-expm1(-penalty / d))) break
+    ij <- rbind(ij, pair, deparse.level = 0L); U <- cbind(U, v); e <- e - v * sum(v * e); d <- d - 1L
+  }
+  out(if (nrow(ij)) "selected" else "none")
+}
+## the chosen products at the rows of X (centered at the fitted means), and their part of the working mean
+.wm_products <- function(ex, X) { z <- sweep(X, 2L, ex$mu); z[, ex$pairs[, 1L], drop = FALSE] * z[, ex$pairs[, 2L], drop = FALSE] }
+.wm_extra_mean <- function(ex, X) if (is.null(ex) || !length(ex$gamma)) 0 else drop(.wm_products(ex, X) %*% ex$gamma)
+## A draw of src/wmdraw.cpp holds the ridge mean of the covariates; the products' part is added here (to the log of a
+## positive outcome).
+.wm_add_extra <- function(fw, d) {
+  ex <- fw$expand; if (is.null(ex) || !length(ex$gamma) || is.null(d$y)) return(d)
+  a <- .wm_extra_mean(ex, d$X)
+  d$y <- if (identical(fw$kind, "positive")) d$y * exp(a) else d$y + a
+  d
 }
 
 ## Draw one synthetic dataset of size m from the fitted working model, starting
@@ -221,12 +298,12 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
   Esm <- if (!is.null(sm)) .on_stream(seeds[["x"]], matrix(stats::rnorm(m * length(sm$cont_idx)), m, length(sm$cont_idx))) else matrix(0, 0, 0)
   kind <- if (is.null(fw$kind)) if (fw$binary) "binary" else "real" else fw$kind
   e0 <- if (!is.null(sm) && kind %in% c("real", "positive") && fw$wm$type != "ridge") .on_stream(seeds[["e"]], stats::rnorm(m)) else numeric(0)
-  .wm_draw_cpp(fw, as.integer(m), Esm, e0, .MIN_CASES, 200L)
+  .wm_add_extra(fw, .wm_draw_cpp(fw, as.integer(m), Esm, e0, .MIN_CASES, 200L))
 }
 
 ## Synthetic dataset i of a dataset with seed `base`.
 .wm_synthetic <- function(fw, m, base, i)
-  .wm_synthetic_cpp(fw, as.integer(m), task_seed(base, "syn_data", i), task_seed(base, "smooth_x", i, 1), task_seed(base, "smooth_e", i, 1), .MIN_CASES, 200L)
+  .wm_add_extra(fw, .wm_synthetic_cpp(fw, as.integer(m), task_seed(base, "syn_data", i), task_seed(base, "smooth_x", i, 1), task_seed(base, "smooth_e", i, 1), .MIN_CASES, 200L))
 ## the R code of .wm_synthetic(), kept for checking
 .wm_synthetic_r <- function(fw, m, base, i) {
   .set_task_seed(task_seed(base, "syn_data", i))

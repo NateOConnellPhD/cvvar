@@ -10,6 +10,9 @@ SIM_TRUTH_BATCH <- 25L
 sim_design <- function(cell) if (cell$K >= cell$n) cvvar::cv_design_loo() else cvvar::cv_design(cell$K, stratified = cell$fold_rule == "stratified")
 sim_half <- function(cell) if (cell$K >= cell$n) cell$n %/% 2L else as.integer(cell$K * (cell$n %/% (2L * cell$K)))
 sim_metrics <- function(part) if (part == "binary") c("brier", "logloss", "auc") else c("mse", "mae", "r2")
+## The working model of every haven() call: wm_haven(), or the one set with options(cvvar.sim_wm = ...) before sourcing
+## a driver, e.g. options(cvvar.sim_wm = cvvar::wm_haven(expand = TRUE)). Its name is kept in every dataset file.
+sim_wm <- function() { w <- getOption("cvvar.sim_wm"); if (is.null(w)) cvvar::wm_haven() else w }
 
 ## ---- the procedure of each model, and which models get direct HAVEN -------------------------------
 ## The reported estimate of a model is the mean of R0 runs of K-fold CV (one run under leave-one-out):
@@ -175,7 +178,7 @@ sim_run_dataset <- function(cell, index, dir, B = 100L, RQ = 50L, layers = NULL,
   groups <- lapply(sim_groups(cell), function(g) {
     tg <- proc.time()[["elapsed"]]
     hv <- cvvar::haven(fits[g$models], ds$df, design = sim_design(cell), R = g$R0, aux_runs = g$aux_runs, metric = sim_metrics(cell$part), B = B, RQ = RQ,
-                       wm = cvvar::wm_haven(), seed = ds$seed, model_seed = SIM_MODEL_SEED, partitions = if (is.null(ds$folds)) NULL else list(ds$folds),
+                       wm = sim_wm(), seed = ds$seed, model_seed = SIM_MODEL_SEED, partitions = if (is.null(ds$folds)) NULL else list(ds$folds),
                        fold_seed = sim_fold_seed(cell), layers = layers, S = S, check = check, keep_runs = TRUE, outcome = "y", keep_first = B,
                        working_model = wm)
     if (is.null(wm)) wm <<- hv$runs$working_model                              # fitted by the first group, used by the others
@@ -194,7 +197,7 @@ sim_run_dataset <- function(cell, index, dir, B = 100L, RQ = 50L, layers = NULL,
   rg <- if (requireNamespace("ranger", quietly = TRUE)) utils::packageDescription("ranger") else list(Version = NA_character_)
   rf <- if (requireNamespace("rangerfast", quietly = TRUE)) utils::packageDescription("rangerfast") else list(Version = NA_character_)
   sim_put(list(key = cell$key, index = index, cell = cell, groups = groups, design = sim_design_settings(), B = B, RQ = RQ,
-               minutes = (proc.time()[["elapsed"]] - t0) / 60, full_data_fit_failed = failed,
+               minutes = (proc.time()[["elapsed"]] - t0) / 60, full_data_fit_failed = failed, wm = sim_wm()$name,
                cvvar_version = pkg$Version, cvvar_commit = cvvar:::.cvvar_commit(pkg),
                ranger_version = rg$Version, ranger_commit = if (is.null(rg$RemoteSha)) NA_character_ else rg$RemoteSha,
                rangerfast_version = rf$Version, rangerfast_commit = if (is.null(rf$RemoteSha)) NA_character_ else rf$RemoteSha,
@@ -250,6 +253,7 @@ sim_stop_workers <- function() {
 sim_execute <- function(task, cells, dir, opts) {
   for (v in c("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")) do.call(Sys.setenv, stats::setNames(list("1"), v))
   op <- options(cvvar.worker = TRUE, cvvar.sim_design = opts$design); on.exit(options(op))     # one thread per model fit (ranger), as in cvvar's own workers; the design as the driver set it
+  if (!is.null(opts$wm)) { ow <- options(cvvar.sim_wm = opts$wm); on.exit(options(ow), add = TRUE) }   # the working model as the driver set it (workers that are separate sessions do not have the driver's options)
 
   src <- system.file("simulations", package = "cvvar")
   for (f in c("populations.R", "models.R", "jobs.R")) sys.source(file.path(src, f), envir = environment())

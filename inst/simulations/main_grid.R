@@ -60,6 +60,7 @@ dz <- unique(do.call(rbind, lapply(cells, function(c) data.frame(n = c$n, K = c$
                                                                   runs_per_half = vapply(c$models, function(m) sim_aux_runs(c, m), 1L), stringsAsFactors = FALSE))))
 dz <- dz[order(dz$n, dz$model), ]; rownames(dz) <- NULL
 cat(sprintf("Design: B = %d half-sample splits, R_Q = %d synthetic datasets. Runs of the procedure (R0) and runs on each half, by n and model:\n", B, RQ)); print(dz, row.names = FALSE)
+cat("Working model:", sim_wm()$name, "\n")
 
 if (RUN) {
   queue <- list()
@@ -74,7 +75,7 @@ if (RUN) {
   cat(length(queue), "tasks to run on", WORKERS, "workers.\n")
   if (length(queue)) {
     sim_plan(WORKERS)
-    bad <- tryCatch(sim_dispatch(queue, cells, OUT_DIR, list(B = B, RQ = RQ, design = DESIGN), WORKERS), finally = sim_stop_workers())   # the workers are shut down when the queue is done, and when the run is stopped or fails
+    bad <- tryCatch(sim_dispatch(queue, cells, OUT_DIR, list(B = B, RQ = RQ, design = DESIGN, wm = getOption("cvvar.sim_wm")), WORKERS), finally = sim_stop_workers())   # the workers are shut down when the queue is done, and when the run is stopped or fails
     if (length(bad)) cat(length(bad), "task(s) failed and were not saved; run the script again to retry them. First:", bad[1], "\n")
   }
 }

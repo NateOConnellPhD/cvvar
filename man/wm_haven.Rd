@@ -11,7 +11,8 @@ wm_haven(
   s_grid = c(0.5, 0.7, 0.85, 1, 1.2, 1.5, 2, 2.5, 3, 4),
   floor = 1e-08,
   ridge_rep = 5L,
-  ridge_folds = 5L
+  ridge_folds = 5L,
+  expand = FALSE
 )
 
 wm_ridge(ridge_rep = 5L, ridge_folds = 10L)
@@ -28,6 +29,9 @@ before the logarithm of the variance function, only so that it exists.}
 
 \item{ridge_rep, ridge_folds}{Repetitions and folds of the CV that chooses
 the ridge penalty (5 repetitions of 5-fold by default).}
+
+\item{expand}{Search for products and squares of the covariates to add to
+the working mean of a continuous or positive outcome (see Details).}
 }
 \value{
 An object of class \code{cv_working_model}.
@@ -49,6 +53,20 @@ deviance of ridge matches the observed one. With
 with bandwidth \code{n^(-1/3)}, keeping their means, variances and correlations.
 }
 \details{
+With \code{expand = TRUE} (experimental) the working mean of a continuous or
+positive outcome may also hold products and squares of the covariates. They
+are chosen by a forward search over the products and squares of the
+centered covariates, after the main effects are removed from the outcome and
+from every candidate: the candidate with the largest share \code{delta} of the
+remaining residual sum of squares enters while
+\code{-d * log(1 - delta) > log(n) + 2 * log(D)}, with \code{d} the residual degrees
+of freedom at that step and \code{D} the number of candidates. The ridge mean is
+then fitted to the covariates and the chosen terms with the same penalty
+search; the variance function stays on the original covariates and the
+residuals are those of the new mean. Nothing is searched when the covariate
+columns number at least the observations less one, or when no residual
+degree of freedom is left. Binary and count outcomes are not changed.
+
 \code{wm_ridge()} is a simpler working model: the ridge
 probability for a binary outcome, and the ridge mean with normal errors of
 constant variance for a continuous one.

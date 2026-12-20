@@ -56,7 +56,8 @@ sim_collect <- function(dir, rescore = FALSE, workers = 1L) {
         term <- function(nm) vapply(det, function(z) if (is.null(z$df_terms)) NA_real_ else z$df_terms[[nm]], 0)
         d <- data.frame(key = key, arm = x$cell$arm, part = x$cell$part, n = x$cell$n, h = rr$h, index = x$index, model = L$model, metric = L$metric,
                         estimator = est, R0 = g$R0, aux_runs = L$aux_runs, row = paste(key, L$model, L$metric), estimate = L$estimate, V = L$variance,
-                        lower = sim_issued_or_flagged(L$lower, L$lower_flagged), upper = sim_issued_or_flagged(L$upper, L$upper_flagged), df = L$df, scale = L$scale, exists = L$exists, reason = L$reason, null_runs = L$null_runs %in% TRUE,
+                        lower = sim_issued_or_flagged(L$lower, L$lower_flagged), upper = sim_issued_or_flagged(L$upper, L$upper_flagged), df = L$df, scale = L$scale,
+                        theta = if (is.null(L$theta)) NA_real_ else L$theta, exists = L$exists, reason = L$reason, null_runs = L$null_runs %in% TRUE,
                         null_fit = sim_null_fit(rr, L), withheld = if (is.null(L$interval)) FALSE else L$interval %in% "withheld",
                         ## the interval at the t quantile, the critical value and the share of the mean squared half difference
                         ## removed by the run correction; lines stored before cvvar 0.0.0.9010 hold the t interval alone
@@ -67,6 +68,9 @@ sim_collect <- function(dir, rescore = FALSE, workers = 1L) {
                         mc_W = term("monte_carlo_W"), mc_kappa = term("monte_carlo_kappa"), sampling = term("sampling_W"),
                         minutes = x$minutes, group_minutes = g$minutes, template = L$model %in% x$full_data_fit_failed, wm_z = L$wm_z,
                         ridge_null = identical(edge, "null"), stringsAsFactors = FALSE)
+        ## the working model that made the line, and the products its mean holds (wm_haven(expand = TRUE))
+        ex <- rr$working_model$expand
+        d$wm <- if (is.null(x$wm)) "haven" else x$wm; d$wm_terms <- if (is.null(ex)) NA_integer_ else nrow(ex$pairs); d$wm_search <- if (is.null(ex)) NA_character_ else ex$status
         hsl <- lapply(det, function(z) cvvar:::.hs_line(rr, z))
         hsf <- function(f) vapply(hsl, function(z) if (is.null(z)) NA_real_ else z[[f]], 0)
         d$hs <- hsf("variance"); d$hs_df <- hsf("df"); d$hs_lower <- hsf("lower"); d$hs_upper <- hsf("upper")
