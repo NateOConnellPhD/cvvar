@@ -158,6 +158,15 @@ template <class G> Rcpp::List wm_draw_g(const Rcpp::List& fw, int m, const Rcpp:
   } else if (binary) {
     Rcpp::NumericVector th = fw["theta"]; std::vector<double> pr(m);
     std::vector<double> eta; lin_pred(X, th[0], th.begin() + 1, eta);
+    // wm_haven(expand = TRUE): one product or square of two standardized covariates in the log odds (R/wm_binary.R)
+    if (fw.containsElementNamed("expand_binary") && !Rf_isNull(fw["expand_binary"])) {
+      const Rcpp::List ex = fw["expand_binary"];
+      if (ex.containsElementNamed("active") && Rcpp::as<bool>(ex["active"])) {
+        const Rcpp::IntegerVector pr2 = ex["pair"]; const Rcpp::NumericVector mu = ex["mu"], sd = ex["sd"];
+        const double ea = ex["a"], eb = ex["b"], ec = ex["center"], es = ex["scale"]; const int j1 = pr2[0] - 1, j2 = pr2[1] - 1;
+        for (int i = 0; i < m; ++i) eta[i] += ea + eb * (((X(i, j1) - mu[0]) / sd[0]) * ((X(i, j2) - mu[1]) / sd[1]) - ec) / es;
+      }
+    }
     for (int i = 0; i < m; ++i) pr[i] = R::plogis(eta[i], 0.0, 1.0, 1, 0);
     for (int t = 0; t < max_tries; ++t) {
       Rcpp::IntegerVector yy(m); int s = 0;

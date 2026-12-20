@@ -32,10 +32,11 @@ before the logarithm of the variance function, only so that it exists.}
 the ridge penalty (5 repetitions of 5-fold by default).}
 
 \item{expand}{Search for products and squares of the covariates to add to
-the working mean of a continuous or positive outcome (see Details).}
+the working mean of a continuous or positive outcome, or for one to add
+to the log odds of a binary outcome's working model (see Details).}
 
 \item{mixture}{Search for a covariance mixture for the covariates of a
-continuous or positive outcome's working model (see Details).}
+continuous, positive or binary outcome's working model (see Details).}
 }
 \value{
 An object of class \code{cv_working_model}.
@@ -69,10 +70,13 @@ then fitted to the covariates and the chosen terms with the same penalty
 search; the variance function stays on the original covariates and the
 residuals are those of the new mean. Nothing is searched when the covariate
 columns number at least the observations less one, or when no residual
-degree of freedom is left. Binary and count outcomes are not changed.
+degree of freedom is left. For a binary outcome one product or square of
+two standardized covariates may be added to the calibrated log odds of the
+working model, chosen by penalized likelihood with the fitted log odds as
+an offset. Count outcomes are not changed.
 
-With \code{mixture = TRUE} (experimental) the covariates of a continuous or
-positive outcome's working model are drawn from a mixture: the latent
+With \code{mixture = TRUE} (experimental) the covariates of a continuous,
+positive or binary outcome's working model are drawn from a mixture: the latent
 normal residuals of the continuous covariates have covariance \code{C + D} or
 \code{C - D}, each for half of the rows, with \code{C} the fitted covariance and \code{D}
 found by a forward search over pairs of covariates and scaled by an

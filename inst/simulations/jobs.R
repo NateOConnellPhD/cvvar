@@ -253,6 +253,7 @@ sim_stop_workers <- function() {
 sim_execute <- function(task, cells, dir, opts) {
   for (v in c("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")) do.call(Sys.setenv, stats::setNames(list("1"), v))
   op <- options(cvvar.worker = TRUE, cvvar.sim_design = opts$design); on.exit(options(op))     # one thread per model fit (ranger), as in cvvar's own workers; the design as the driver set it
+  if (!is.null(opts$syn_cross)) { oc <- options(cvvar.syn_cross = opts$syn_cross); on.exit(options(oc), add = TRUE) }   # keep the synthetic cross-run products (haven_runs())
   if (!is.null(opts$wm)) { ow <- options(cvvar.sim_wm = opts$wm); on.exit(options(ow), add = TRUE) }   # the working model as the driver set it (workers that are separate sessions do not have the driver's options)
 
   src <- system.file("simulations", package = "cvvar")

@@ -268,3 +268,28 @@ test_that("a null fit in the reported cross-validation marks every line and with
   expect_true(all(s1$lines$null_fit)); expect_false(any(s1$lines$interval %in% "withheld"))    # no R squared here: every interval is issued
   expect_equal(s1$lines$lower, s$lines$lower); expect_equal(s1$lines$upper, s$lines$upper)
 })
+
+test_that("the synthetic cross-run products are kept on request and nothing else changes", {
+  skip_if_not_installed("rpart")
+  df <- proc_data(); ms <- proc_models(df); X <- df[, 1:3]
+  go <- function(o = list()) { old <- options(o); on.exit(options(old)); haven_runs(ms, X, df$y, design = cv_design(5L), metric = c("brier", "auc"), R = 4L, aux_runs = 3L, B = 5L, RQ = 5L, seed = 9L, keep_first = 5L) }
+  a <- go(); b <- go(list(cvvar.syn_cross = TRUE))
+  new <- c("full_cross_all", "half_cross_all", "full_cross_first2", "half_cross_first2")
+  expect_true(all(new %in% names(b$synthetic))); expect_false(any(new %in% names(a$synthetic)))
+  strip <- function(z) { z$synthetic[new] <- NULL; z$seconds <- NULL; z$working_model$seconds <- NULL; z }
+  expect_equal(strip(b), strip(a))
+  expect_identical(dim(b$synthetic$full_cross_all), c(5L, length(ms), 2L)); expect_identical(dim(b$synthetic$half_cross_first2), c(5L, 2L, length(ms), 2L))
+  expect_true(all(is.finite(b$synthetic$full_cross_all[b$synthetic$ok, , "brier"])))
+  r <- go(list(cvvar.syn_cross = TRUE, cvvar.engine = FALSE))                # the R path gives the same products
+  expect_equal(r$synthetic[new], b$synthetic[new])
+})
+
+test_that(".syn_cross() is the cross-run term of a block's proxy", {
+  set.seed(5); N <- 30L; R <- 4L
+  ctr <- lapply(seq_len(R), function(q) list(array(rnorm(N * 2), c(N, 1L, 2L)), array(rnorm(30), c(15L, 1L, 2L)), array(rnorm(30), c(15L, 1L, 2L))))
+  z <- cvvar:::.syn_cross(ctr, "m", c("a", "b"))
+  ref <- function(E) { U <- sweep(E, 2L, colMeans(E)); n <- nrow(E); L <- ncol(E); (if (L == 2L) sum(U[, 1] * U[, 2]) else (sum(rowSums(U)^2) - sum(U^2)) / (L * (L - 1))) / (n * (n - 1)) }
+  E <- vapply(ctr, function(x) x[[1]][, 1, 2], numeric(N)); expect_equal(z$all[1, 1, 2], ref(E)); expect_equal(z$first2[1, 1, 2], ref(E[, 1:2]))
+  E <- vapply(ctr, function(x) x[[3]][, 1, 1], numeric(15)); expect_equal(z$all[3, 1, 1], ref(E)); expect_equal(z$first2[3, 1, 1], ref(E[, 1:2]))
+  ctr[[2]][[2]][3, 1, 1] <- NA; expect_true(is.na(cvvar:::.syn_cross(ctr, "m", c("a", "b"))$all[2, 1, 1]))
+})

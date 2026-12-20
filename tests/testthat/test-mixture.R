@@ -14,9 +14,14 @@ test_that("the mixture is opt-in and the default working model is unchanged", {
   set.seed(31); X <- .signmix_X(300L); y <- X[, 1] + X[, 1] * X[, 2] + rnorm(300L)
   f0 <- cvvar:::.wm_fit(wm_haven(), X, y, FALSE, 9)
   expect_null(f0$xgen$mix)
-  ## binary and count outcomes are not changed by the option
-  yb <- rbinom(300L, 1, plogis(X[, 1]))
-  expect_null(cvvar:::.wm_fit(wm_haven(mixture = TRUE), X, yb, TRUE, 9)$xgen$mix)
+})
+
+test_that("the mixture applies to a binary outcome's covariates and leaves the calibrated fit alone", {
+  set.seed(43); X <- .signmix_X(400L); y <- rbinom(400L, 1, plogis(0.7 * X[, 1] - 0.5 * X[, 3]))
+  f0 <- cvvar:::.wm_fit(wm_haven(), X, y, TRUE, 3); f1 <- cvvar:::.wm_fit(wm_haven(mixture = TRUE), X, y, TRUE, 3)
+  expect_true(f1$xgen$mix$active); expect_equal(f1$theta, f0$theta); expect_equal(f1$calibration, f0$calibration)   # the calibration draws carry no mixture
+  d1 <- cvvar:::.wm_synthetic(f1, 150L, 3, 2L); d0 <- cvvar:::.wm_synthetic(f0, 150L, 3, 2L); tc <- f1$xgen$cont_idx[f1$xgen$mix$j]
+  expect_identical(d1$X[, -tc], d0$X[, -tc]); expect_false(isTRUE(all.equal(d1$X[, tc], d0$X[, tc])))
 })
 
 test_that("the search finds planted sign-mixture pairs and enters nothing for Gaussian covariates", {

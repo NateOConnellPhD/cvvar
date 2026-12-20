@@ -36,10 +36,13 @@
 #' search; the variance function stays on the original covariates and the
 #' residuals are those of the new mean. Nothing is searched when the covariate
 #' columns number at least the observations less one, or when no residual
-#' degree of freedom is left. Binary and count outcomes are not changed.
+#' degree of freedom is left. For a binary outcome one product or square of
+#' two standardized covariates may be added to the calibrated log odds of the
+#' working model, chosen by penalized likelihood with the fitted log odds as
+#' an offset. Count outcomes are not changed.
 #'
-#' With `mixture = TRUE` (experimental) the covariates of a continuous or
-#' positive outcome's working model are drawn from a mixture: the latent
+#' With `mixture = TRUE` (experimental) the covariates of a continuous,
+#' positive or binary outcome's working model are drawn from a mixture: the latent
 #' normal residuals of the continuous covariates have covariance `C + D` or
 #' `C - D`, each for half of the rows, with `C` the fitted covariance and `D`
 #' found by a forward search over pairs of covariates and scaled by an
@@ -60,9 +63,10 @@
 #' @param ridge_rep,ridge_folds Repetitions and folds of the CV that chooses
 #'   the ridge penalty (5 repetitions of 5-fold by default).
 #' @param expand Search for products and squares of the covariates to add to
-#'   the working mean of a continuous or positive outcome (see Details).
+#'   the working mean of a continuous or positive outcome, or for one to add
+#'   to the log odds of a binary outcome's working model (see Details).
 #' @param mixture Search for a covariance mixture for the covariates of a
-#'   continuous or positive outcome's working model (see Details).
+#'   continuous, positive or binary outcome's working model (see Details).
 #' @return An object of class `cv_working_model`.
 #' @export
 wm_haven <- function(smooth = TRUE, Rc = 40L, s_grid = c(0.5, 0.7, 0.85, 1, 1.2, 1.5, 2, 2.5, 3, 4),
@@ -122,7 +126,8 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
   t0 <- proc.time()[["elapsed"]]
   xg <- .xgen_fit(X, seed = task_seed(base, "xgen"))
   ## mixture = TRUE: a covariance mixture for the latent residuals of the continuous covariates (R/xgen_mix.R)
-  if (isTRUE(wm$mixture) && wm$type == "haven" && kind %in% c("real", "positive")) xg$mix <- .xgen_mix_fit(xg, X)
+  ## (the binary working model's calibration draws its covariates without the mixture: the signs are set at a draw only)
+  if (isTRUE(wm$mixture) && wm$type == "haven" && kind %in% c("real", "positive", "binary")) xg$mix <- .xgen_mix_fit(xg, X)
   out <- list(wm = wm, binary = binary, kind = kind, xgen = xg, n = nrow(X))
   if (kind == "positive") y <- log(y)
   if (kind == "count") {
@@ -235,6 +240,8 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
   a_s <- st$a_of(cal$s); if (!is.finite(a_s)) { a_s <- st$th[1]; cal$s <- 1; cal$flag <- paste(cal$flag, "intercept_failed") }
   cal$a <- a_s; cal$sd_after <- cal$s * cal$sd_before
   out$theta <- c(a_s, cal$s * st$b); out$calibration <- cal
+  ## expand = TRUE: one product or square may be added to the calibrated log odds (R/wm_binary.R)
+  if (isTRUE(out$wm$expand) && identical(out$wm$type, "haven")) out$expand_binary <- .wm_binary_update(out$theta, st$X, st$y)
   out
 }
 
