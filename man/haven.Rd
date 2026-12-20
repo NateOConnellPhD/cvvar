@@ -32,6 +32,7 @@ haven(
   keep_first = 50L,
   working_model = NULL,
   critical = c("derived", "t"),
+  null_fit = c("withhold", "flag"),
   ...
 )
 }
@@ -97,6 +98,11 @@ and seed (\verb{$runs$working_model}), to skip fitting it again.}
 
 \item{critical}{The critical value of the interval: \code{"derived"} (the
 default) or \code{"t"}, the t quantile at the working degrees of freedom; see
+\code{\link[=haven_score]{haven_score()}}.}
+
+\item{null_fit}{\code{"withhold"} (the default) issues no interval for R squared
+when the reported cross-validation had a null fit, a fold whose held-out
+predictions are all equal; \code{"flag"} only marks such lines. See
 \code{\link[=haven_score]{haven_score()}}.}
 
 \item{...}{Arguments passed to the adapters, e.g. \code{s} for \code{cv.glmnet}.}

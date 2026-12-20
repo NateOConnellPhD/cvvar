@@ -61,6 +61,10 @@
 #'   default) or `"t"`, the t quantile at the working degrees of freedom; see
 #'   [haven_score()].
 #' @param ... Arguments passed to the adapters, e.g. `s` for `cv.glmnet`.
+#' @param null_fit `"withhold"` (the default) issues no interval for R squared
+#'   when the reported cross-validation had a null fit, a fold whose held-out
+#'   predictions are all equal; `"flag"` only marks such lines. See
+#'   [haven_score()].
 #' @return An object of class `haven`. Its `lines` hold one row per model and
 #'   metric: the estimate, `variance`, the interval, the critical value applied
 #'   to the standard error (`crit`, and `interval`: the derived critical value,
@@ -80,9 +84,9 @@
 haven <- function(fit, data, K = 10L, R = 1L, metric = NULL, stratified = FALSE, design = NULL, outcome = NULL, alpha = 0.05,
                   B = 50L, RQ = 100L, wm = wm_haven(), seed = NULL, model_seed = NULL,
                   layers = NULL, S = NULL, depth = 2L, check = FALSE, keep_runs = FALSE, partitions = NULL, fold_seed = NULL, parallel = FALSE,
-                  outcome_type = NULL, aux_runs = NULL, keep_first = 50L, working_model = NULL, critical = c("derived", "t"), ...) {
+                  outcome_type = NULL, aux_runs = NULL, keep_first = 50L, working_model = NULL, critical = c("derived", "t"), null_fit = c("withhold", "flag"), ...) {
   env <- parent.frame()
-  critical <- match.arg(critical)
+  critical <- match.arg(critical); null_fit <- match.arg(null_fit)
   .with_parallel(parallel)
   if (!is.data.frame(data)) stop("`data` must be the data frame the model was fit to.", call. = FALSE)
   fits <- if (identical(class(fit), "list")) fit else list(fit)          # a plain list holds several models
@@ -104,7 +108,7 @@ haven <- function(fit, data, K = 10L, R = 1L, metric = NULL, stratified = FALSE,
   runs <- haven_runs(models, X, y, design = design, metric = metric, R = R, aux_runs = aux_runs, B = B, RQ = RQ, layers = layers, S = S, wm = wm,
                      seed = seed, model_seed = model_seed, partitions = partitions, fold_seed = fold_seed, outcome_type = outcome_type,
                      keep_first = keep_first, working_model = working_model)
-  sc <- haven_score(runs, alpha = alpha, depth = depth, check = check, critical = critical)
+  sc <- haven_score(runs, alpha = alpha, depth = depth, check = check, critical = critical, null_fit = null_fit)
   msg <- .wm_check_message(sc$details); if (!is.null(msg)) warning(msg, call. = FALSE)
   repro <- .reproduction_check(models, X, y, oc, runs$model_seed)
   out <- list(lines = sc$lines, details = sc$details, design = design, R = R, aux_runs = runs$aux_runs, B = B, RQ = RQ, alpha = alpha, n = nrow(data),
@@ -140,9 +144,11 @@ print.haven <- function(x, ...) {
               if (isTRUE(x$R > 1)) sprintf(", %d run%s on each half and synthetic dataset", x$aux_runs, if (x$aux_runs > 1) "s" else "") else ""))
   L <- x$lines
   tab <- data.frame(model = L$model, metric = L$metric, estimate = signif(L$estimate, 5), se = signif(sqrt(L$variance), 4),
-                    lower = signif(L$lower, 5), upper = signif(L$upper, 5), critical = round(L$crit, 3), null_runs = L$null_runs, stringsAsFactors = FALSE)
+                    lower = signif(L$lower, 5), upper = signif(L$upper, 5), critical = round(L$crit, 3), null_fit = L$null_fit, null_runs = L$null_runs, stringsAsFactors = FALSE)
   names(tab)[5:6] <- paste0(c("lower ", "upper "), 100 * (1 - x$alpha), "%")
   print(tab, row.names = FALSE)
+  if (any(L$interval %in% "withheld"))
+    cat("\nNo interval where the reported cross-validation had a null fit (a fold with constant held-out predictions); see `null_fit` in ?haven_score.\n")
   bad <- L[!L$exists, , drop = FALSE]
   if (nrow(bad)) { cat("\nNo interval:\n"); for (i in seq_len(nrow(bad))) cat(sprintf("  %s, %s: %s\n", bad$model[i], bad$metric[i], bad$reason[i])) }
   msg <- .wm_check_message(x$details); if (!is.null(msg)) cat("\n", msg, "\n", sep = "")

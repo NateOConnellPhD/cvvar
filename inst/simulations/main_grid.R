@@ -91,13 +91,16 @@ if (is.null(D)) { cat("No finished dataset yet.\n") } else {
     Dg <- Dp[!(Dp$arm %in% NEW_ARMS), ]; D2 <- Dp[Dp$estimator != "direct", ]            # D2: two-repetition HAVEN (and leave-one-out)
     TB[[part]] <- list(rows = tab(sim_rows(Dp), "rows"), scenarios = tab(sim_table_scenarios(Dg), "scenarios"), paired = tab(sim_table_paired(Dp), "paired"),
                        critical = tab(sim_table_critical(Dp), "critical value"), critical_summary = tab(sim_table_critical_summary(Dp), "critical value by model"),
+                       null_fit = tab(sim_table_null_fit(Dp), "null fit"), null_fit_metric = tab(sim_table_null_fit(Dp, by_n = FALSE), "null fit by metric"),
                        scaling = tab(sim_table_scaling(D2), "scaling"), complexity = tab(sim_table_complexity(D2), "complexity"),
                        new_cells = tab(sim_rows(Dp[Dp$arm %in% NEW_ARMS, ]), "cells outside the grid"), wm_check = tab(sim_table_wm_check(D2), "working-model check"),
                        hs_no_null = tab(sim_table_hs(D2, FALSE), "HS"), hs_null = tab(sim_table_hs(D2, TRUE), "HS, null runs"), template = tab(sim_table_template(Dp), "template"))
     T <- TB[[part]]
-    show(T$scenarios, paste(part, "grid: coverage and variance ratios by estimator, lines with and without null runs"))
+    show(T$scenarios, paste(part, "grid: coverage and variance ratios by estimator, lines with and without a null fit in the reported cross-validation"))
+    show(T$null_fit_metric, paste(part, ": null fits in the reported cross-validation by estimator and metric: share of lines flagged, coverage of unflagged, flagged and all lines"))
+    show(T$null_fit, paste(part, ": the same by model, metric and n, where some line is flagged"))
     show(T$paired, paste(part, ": direct against two-repetition HAVEN on the same datasets and fits, by row"))
-    show(T$critical_summary, paste(part, ": coverage at the derived critical value and at the t quantile, by estimator, model and metric over their rows"))
+    show(T$critical_summary, paste(part, ": coverage at the derived critical value and at the t quantile, by estimator, model and metric over their rows (lines with no null fit)"))
     show(T$critical, paste(part, ": coverage at the derived critical value and at the t quantile, by row and estimator"))
     un <- if (!is.null(T$rows)) T$rows[T$rows$unavailable > 0, c("row", "estimator", "n", "model", "metric", "split_share", "datasets", "unavailable", "unavailable_reason"), drop = FALSE]
     show(un, paste(part, ": rows with lines that have no variance, by row and estimator"))

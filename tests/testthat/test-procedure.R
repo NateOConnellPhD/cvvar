@@ -239,3 +239,32 @@ test_that("fold_seed speaks for the first run unless it takes the run", {
   expect_identical(f5$sweeps[[1]]$est_runs[, , , , 1], f4$sweeps[[1]]$est_runs[, , , , 1])
   expect_false(isTRUE(all.equal(f5$sweeps[[1]]$est_runs[, , , , 2], base$sweeps[[1]]$est_runs[, , , , 2])))
 })
+
+test_that("a null fit in the reported cross-validation marks every line and withholds the R squared interval", {
+  nul <- array(FALSE, c(3, 1, 2), dimnames = list(NULL, "m", c("mse", "r2"))); nul[2, 1, ] <- TRUE
+  runs <- list(full = list(null = nul))
+  d <- list(exists = TRUE, lower = 0.1, upper = 0.4, lower_t = 0.12, upper_t = 0.38, interval = "derived")
+  a <- cvvar:::.null_fit_line(runs, "m", "r2", d, "withhold")
+  expect_true(a$null_fit); expect_identical(a$interval, "withheld")
+  expect_true(is.na(a$lower) && is.na(a$upper) && is.na(a$lower_t) && is.na(a$upper_t))
+  expect_equal(c(a$lower_flagged, a$upper_flagged), c(0.1, 0.4))
+  b <- cvvar:::.null_fit_line(runs, "m", "mse", d, "withhold")              # another metric is marked and keeps its interval
+  expect_true(b$null_fit); expect_identical(b$interval, "derived"); expect_equal(c(b$lower, b$upper), c(0.1, 0.4)); expect_true(is.na(b$lower_flagged))
+  f <- cvvar:::.null_fit_line(runs, "m", "r2", d, "flag")                   # marked, and the interval is issued
+  expect_true(f$null_fit); expect_identical(f$interval, "derived"); expect_equal(c(f$lower, f$upper), c(0.1, 0.4))
+  u <- cvvar:::.null_fit_line(runs, "m", "r2", modifyList(d, list(exists = FALSE)), "withhold")   # a line with no variance is left as it is
+  expect_true(u$null_fit); expect_identical(u$interval, "derived")
+  nul[] <- FALSE; runs$full$null <- nul
+  g <- cvvar:::.null_fit_line(runs, "m", "r2", d, "withhold")
+  expect_false(g$null_fit); expect_equal(c(g$lower, g$upper), c(0.1, 0.4)); expect_identical(g$interval, "derived")
+
+  skip_if_not_installed("rpart")
+  df <- proc_data(); ms <- proc_models(df); X <- df[, 1:3]
+  r <- haven_runs(ms, X, df$y, design = cv_design(5L), metric = c("brier", "auc"), R = 5L, aux_runs = 5L, B = 8L, RQ = 9L, seed = 4L, keep_first = 8L)
+  s <- haven_score(r); expect_error(haven_score(r, null_fit = "x"), "should be one of")
+  expect_true(all(c("null_fit", "lower_flagged", "upper_flagged") %in% names(s$lines)))
+  expect_identical(s$lines$null_fit, unname(mapply(function(l, m) any(r$full$null[, l, m] %in% TRUE), s$lines$model, s$lines$metric)))
+  r1 <- r; r1$full$null[1, , ] <- TRUE; s1 <- haven_score(r1)               # a null fit in the first run of every model
+  expect_true(all(s1$lines$null_fit)); expect_false(any(s1$lines$interval %in% "withheld"))    # no R squared here: every interval is issued
+  expect_equal(s1$lines$lower, s$lines$lower); expect_equal(s1$lines$upper, s$lines$upper)
+})

@@ -13,7 +13,8 @@ haven_score(
   check = FALSE,
   S = NULL,
   aux_runs = NULL,
-  critical = c("derived", "t")
+  critical = c("derived", "t"),
+  null_fit = c("withhold", "flag")
 )
 }
 \arguments{
@@ -51,6 +52,16 @@ scored from all \code{R} runs (direct HAVEN) has no run correction: \code{u} is 
 and its critical value is the t quantile at the number of splits times
 \code{sqrt(1 + c1 * (s2_K + s2_W))}. \code{"t"} gives every line the t quantile at
 the working degrees of freedom.}
+
+\item{null_fit}{What to do with a line whose reported cross-validation had a
+null fit: a fold whose held-out predictions are all equal, as when a lasso
+selects no predictor or a tree makes no split. Every line is marked
+(\code{null_fit}). With \code{"withhold"} (the default) no interval is issued for R
+squared on such a line. R squared measures the improvement of the fits
+over predicting each fold's training mean, and a null fit has none, so
+the variance of the report across datasets is not identified from a
+dataset in which null fits occur. Other metrics keep their interval. With
+\code{"flag"} the line is marked and every interval is issued.}
 }
 \value{
 An object of class \code{haven_score}: \code{lines}, one row per model and
@@ -59,7 +70,10 @@ the critical value applied to the standard error and \code{interval} names it
 (\code{"derived"} or \code{"t"}); \code{df} is the working degrees of freedom;
 \code{lower_t} and \code{upper_t} are the interval at the t quantile, equal to
 \code{lower} and \code{upper} when \code{interval} is \code{"t"}; \code{run_share} is \code{u}, 0 for
-direct HAVEN.
+direct HAVEN. \code{null_fit} marks a line whose reported cross-validation had
+a null fit; where its interval is withheld, \code{interval} is \code{"withheld"},
+\code{lower}, \code{upper}, \code{lower_t} and \code{upper_t} are \code{NA}, and \code{lower_flagged} and
+\code{upper_flagged} hold the interval that was not issued.
 }
 \description{
 Compute HAVEN from stored runs

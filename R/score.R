@@ -51,18 +51,30 @@
 #'   and its critical value is the t quantile at the number of splits times
 #'   `sqrt(1 + c1 * (s2_K + s2_W))`. `"t"` gives every line the t quantile at
 #'   the working degrees of freedom.
+#' @param null_fit What to do with a line whose reported cross-validation had a
+#'   null fit: a fold whose held-out predictions are all equal, as when a lasso
+#'   selects no predictor or a tree makes no split. Every line is marked
+#'   (`null_fit`). With `"withhold"` (the default) no interval is issued for R
+#'   squared on such a line. R squared measures the improvement of the fits
+#'   over predicting each fold's training mean, and a null fit has none, so
+#'   the variance of the report across datasets is not identified from a
+#'   dataset in which null fits occur. Other metrics keep their interval. With
+#'   `"flag"` the line is marked and every interval is issued.
 #' @return An object of class `haven_score`: `lines`, one row per model and
 #'   metric, and `details`, every piece of every line. In `lines`, `crit` is
 #'   the critical value applied to the standard error and `interval` names it
 #'   (`"derived"` or `"t"`); `df` is the working degrees of freedom;
 #'   `lower_t` and `upper_t` are the interval at the t quantile, equal to
 #'   `lower` and `upper` when `interval` is `"t"`; `run_share` is `u`, 0 for
-#'   direct HAVEN.
+#'   direct HAVEN. `null_fit` marks a line whose reported cross-validation had
+#'   a null fit; where its interval is withheld, `interval` is `"withheld"`,
+#'   `lower`, `upper`, `lower_t` and `upper_t` are `NA`, and `lower_flagged` and
+#'   `upper_flagged` hold the interval that was not issued.
 #' @export
 haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, check = FALSE, S = NULL, aux_runs = NULL,
-                        critical = c("derived", "t")) {
+                        critical = c("derived", "t"), null_fit = c("withhold", "flag")) {
   if (!inherits(runs, "haven_runs")) stop("`runs` must come from haven_runs().", call. = FALSE)
-  critical <- match.arg(critical)
+  critical <- match.arg(critical); null_fit <- match.arg(null_fit)
   Lg <- .aux_of(runs)
   Lr <- if (is.null(aux_runs)) Lg else as.integer(aux_runs)
   if (Lr != Lg && (length(Lr) != 1L || is.na(Lr) || Lr < 2L || Lr > Lg))
@@ -80,11 +92,31 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
     if (depth >= 4L || check) d <- .score_depth(runs, l, m, d, B, RQ, S, depth, check, alpha)
     d$wm_check <- .wm_check(d$estimate, .line_inputs(runs, l, m, 1L, RQ, Lr, synthetic_only = TRUE)$Rs)
     d$wm_z <- d$wm_check$z
-    det[[paste(l, m, sep = "_")]] <- d
+    det[[paste(l, m, sep = "_")]] <- .null_fit_line(runs, l, m, d, null_fit)
   }
   structure(list(lines = .lines_frame(det), details = det, budget = list(B = B, RQ = RQ, S = S), alpha = alpha, depth = depth, aux_runs = Lr,
-                 critical = critical),
+                 critical = critical, null_fit = null_fit),
             class = "haven_score")
+}
+
+## A null fit: a fold of the reported cross-validation (its R runs on the full data) whose held-out predictions are all
+## equal, as when a lasso selects no predictor or a tree makes no split. Every line carries null_fit. For the metrics in
+## .NULL_FIT_WITHHELD no interval is issued for a flagged line. R squared is the improvement of the fits over predicting
+## each fold's training mean, plus the R squared of that benchmark; the benchmark's averages, over fold assignments, to
+## -(1 + sum_k b_k / (n - b_k)) / (n - 1) whatever the data (b_k the fold sizes; -(2K - 1) / ((K - 1)(n - 1)) for equal
+## folds). A fold with a null fit therefore adds nothing to the sampling variation of the report, and the variance of the
+## report across datasets is not identified from a dataset in which such fits occur. The interval that would have been
+## issued is kept as lower_flagged and upper_flagged, for study. `null_fit = "flag"` marks the line and issues it.
+.NULL_FIT_WITHHELD <- "r2"
+.null_fit_line <- function(runs, l, m, d, null_fit) {
+  nf <- runs$full$null
+  d$null_fit <- if (is.null(nf)) NA else any(nf[, l, m] %in% TRUE)
+  d$lower_flagged <- NA_real_; d$upper_flagged <- NA_real_
+  if (isTRUE(d$exists) && isTRUE(d$null_fit) && null_fit == "withhold" && m %in% .NULL_FIT_WITHHELD) {
+    d$lower_flagged <- d$lower; d$upper_flagged <- d$upper
+    d$lower <- NA_real_; d$upper <- NA_real_; d$lower_t <- NA_real_; d$upper_t <- NA_real_; d$interval <- "withheld"
+  }
+  d
 }
 
 ## The number of runs stored on each half and synthetic dataset. Runs made by cvvar 0.0.0.9003 hold all R; runs made
@@ -104,11 +136,14 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
 ## the full data or on a half had a fold with constant held-out predictions. crit: the critical value applied to the
 ## standard error, and interval which one it is ("derived": .derived_critical(); "t": the t quantile at df);
 ## lower_t, upper_t: the interval at the t quantile; run_share: u = C / P, the share of the mean squared half
-## difference that the run correction removes (0 with no correction).
+## difference that the run correction removes (0 with no correction). null_fit: some fold of the reported
+## cross-validation had constant held-out predictions; lower_flagged, upper_flagged: the interval not issued for a
+## flagged line whose interval is withheld (interval "withheld"), see .null_fit_line().
 .LINE_COLS <- c(model = "model", metric = "metric", estimate = "estimate", variance = "V_haven", lower = "lower", upper = "upper",
                 df = "df", scale = "scale", theta = "theta", exists = "exists", reason = "reason", null_runs = "null_runs",
                 W = "W", kappa = "kappa_hat", split_noise = "N_hat", R = "R0", aux_runs = "aux_runs", coef_ratio = "coef_ratio", wm_z = "wm_z",
-                crit = "crit", interval = "interval", lower_t = "lower_t", upper_t = "upper_t", run_share = "run_share")
+                crit = "crit", interval = "interval", lower_t = "lower_t", upper_t = "upper_t", run_share = "run_share",
+                null_fit = "null_fit", lower_flagged = "lower_flagged", upper_flagged = "upper_flagged")
 .lines_frame <- function(det) {
   cols <- lapply(.LINE_COLS, function(f) unlist(lapply(det, function(d) unname(d[[f]])), use.names = FALSE))
   structure(cols, names = names(.LINE_COLS), class = "data.frame", row.names = .set_row_names(length(det)))
@@ -401,10 +436,11 @@ print.haven_score <- function(x, ...) {
   for (i in seq_len(nrow(L))) {
     r <- L[i, ]
     if (!r$exists) { cat(sprintf("%s, %s: %sno interval (%s)\n", r$model, r$metric, if (is.finite(r$estimate)) sprintf("%.5g, ", r$estimate) else "", r$reason)); next }
+    if (identical(r$interval, "withheld")) { cat(sprintf("%s, %s: %.5g, SE %.4g, no interval: null fit in the reported cross-validation\n", r$model, r$metric, r$estimate, sqrt(r$variance))); next }
     cat(sprintf("%s, %s: %.5g, SE %.4g, %g%% interval [%.5g, %.5g], %s, scale %s%s\n", r$model, r$metric, r$estimate, sqrt(r$variance),
                 100 * (1 - x$alpha), r$lower, r$upper,
                 if (identical(r$interval, "derived")) sprintf("critical value %.3f", r$crit) else sprintf("t quantile at df %.1f", r$df),
-                r$scale, if (isTRUE(r$null_runs)) ", null runs" else ""))
+                r$scale, if (isTRUE(r$null_fit)) ", null fit" else if (isTRUE(r$null_runs)) ", null runs" else ""))
   }
   invisible(x)
 }
