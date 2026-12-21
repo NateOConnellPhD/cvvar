@@ -742,6 +742,13 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
         Fr[r, , , ] <- x$full$rep[[f]]; for (j in 1:2) Hr[r, j, , , ] <- x$half[[j]]$rep[[f]] }
       o[[paste0("full_", f, "_runs")]] <- Fr; o[[paste0("half_", f, "_runs")]] <- Hr
     }
+    ## and each run's estimate on the lower-layer blocks, for depth beyond 2 from fewer runs than R on each block
+    for (k in seq_len(nlay)) if (nbl[k] > 0L) {
+      Er <- array(NA_real_, c(RQ, nbl[k], L, M, R), list(NULL, NULL, mn, tn, NULL))
+      for (r in seq_len(RQ)) { x <- syn[[r]]; if (!isTRUE(x$ok)) next
+        for (j in seq_along(x$layers[[k]])) Er[r, j, , , ] <- x$layers[[k]][[j]]$rep$est }
+      o$layers[[k]]$est_runs <- Er
+    }
   }
   ## options(cvvar.syn_cross = TRUE): the cross-run products of contributions (.syn_cross()), over all runs and the first two
   if (any(vapply(syn, function(x) !is.null(x$cross), TRUE))) for (v in c("all", "first2")) {

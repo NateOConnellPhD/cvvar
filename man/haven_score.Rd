@@ -26,9 +26,10 @@ haven_score(
 \item{alpha}{One minus the level of the interval.}
 
 \item{depth}{2 for the half-sample estimator; 4 for the depth-4
-extrapolation (needs two stored lower layers). A line
-with a null run, on the full data or on a half, is scored at depth 2, and its
-details say "line has null runs: scored at depth 2".}
+extrapolation (needs two stored lower layers), from the same number of
+runs on each block as depth 2. A line with null runs is scored like any
+other; its details give the null rate at each layer on the data and under
+the working model (\code{depth$null_rate}).}
 
 \item{check}{Score the check of depth two from a second layer (lines
 without null runs).}

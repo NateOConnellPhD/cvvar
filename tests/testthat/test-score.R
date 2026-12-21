@@ -78,26 +78,40 @@ test_that("the bivariate normal at equal arguments is accurate and terminates at
   }
 })
 
-test_that("depth 4 scores a line with null runs exactly as depth 2 does", {
+test_that("depth 4 scores a line with null runs like any other, and reports the null rates", {
   set.seed(11); n <- 120
   df <- data.frame(x1 = rnorm(n), x2 = rnorm(n), x3 = rnorm(n)); df$y <- 1 + df$x1 - 0.5 * df$x2 + rnorm(n)
   fits <- list(a = lm(y ~ x1 + x2, df), b = lm(y ~ ., df))
   r <- haven(fits, df, K = 5L, R = 4L, aux_runs = 4L, B = 10L, RQ = 12L, layers = c(30L, 15L), S = c(10L, 10L), metric = c("mse", "mae"),
              seed = 3L, keep_runs = TRUE, outcome = "y")$runs
+  s4 <- haven_score(r, depth = 4L)
   r$sweeps[[1]]$null[2, 1, "a", "mse"] <- TRUE                        # a null half run on one line
-  s2 <- haven_score(r); s4 <- haven_score(r, depth = 4L); s4c <- haven_score(r, depth = 4L, check = TRUE)
-  expect_identical(s4$lines, s2$lines)
-  for (s in list(s4, s4c)) {
-    d <- s$details$a_mse
-    expect_identical(d$depth_note, "line has null runs: scored at depth 2")
-    expect_null(d[["depth"]]$depth4)
-    d$depth_note <- NULL; d[["depth"]] <- NULL
-    expect_identical(d, s2$details$a_mse)
-  }
-  expect_identical(s4$details$a_mse[["depth"]]$note, "line has null runs: scored at depth 2")
-  expect_identical(s4c$details$a_mse[["depth"]]$check$note, "line has null runs")
-  expect_false(is.null(s4$details$a_mae[["depth"]]$depth4))             # lines without null runs get depth 4
-  expect_false(is.null(s4c$details$b_mse[["depth"]]$check$L))
+  s2 <- haven_score(r); n4 <- haven_score(r, depth = 4L); n4c <- haven_score(r, depth = 4L, check = TRUE)
+  expect_identical(n4$lines, s2$lines)
+  d <- n4$details$a_mse[["depth"]]
+  expect_equal(d$depth4$V_haven, s4$details$a_mse[["depth"]]$depth4$V_haven)        # the same estimate with the null run
+  expect_equal(unname(d$null_rate[, "data"]), c(1 / 20, 0, 0)); expect_equal(unname(d$null_rate[, "block_size"]), c(60, 30, 15))
+  expect_equal(d$A[1], n4$details$a_mse$V_haven)                                    # layer 1 is the depth-2 estimate
+  expect_identical(n4c$details$a_mse[["depth"]]$check$note, "line has null runs")
+  expect_false(is.null(n4c$details$b_mse[["depth"]]$check$L))
+})
+
+test_that("depth 4 is scored from two runs on each block (Cross-run)", {
+  set.seed(12); n <- 120
+  df <- data.frame(x1 = rnorm(n), x2 = rnorm(n), x3 = rnorm(n)); df$y <- 1 + df$x1 - 0.5 * df$x2 + rnorm(n)
+  fits <- list(a = lm(y ~ x1 + x2, df), b = lm(y ~ ., df))
+  r <- haven(fits, df, K = 5L, R = 6L, aux_runs = 2L, B = 20L, RQ = 12L, layers = c(30L, 15L), S = c(20L, 20L), metric = c("mse", "mae"),
+             seed = 4L, keep_runs = TRUE, outcome = "y")$runs
+  expect_identical(dim(r$synthetic$layers[[1]]$est_runs), c(12L, 4L, 2L, 2L, 2L))
+  expect_equal(apply(r$synthetic$layers[[2]]$est_runs, 1:4, mean), unclass(r$synthetic$layers[[2]]$est), ignore_attr = TRUE)
+  s <- haven_score(r, depth = 4L)
+  for (nm in names(s$details)) { d <- s$details[[nm]]; if (!isTRUE(d$exists) || is.null(d[["depth"]]$A)) next
+    expect_equal(d[["depth"]]$A[1], d$V_haven)                                      # layer 1 is the Cross-run depth-2 estimate
+    expect_true(is.finite(d[["depth"]]$depth4$F)) }
+  expect_true(any(vapply(s$details, function(d) !is.null(d[["depth"]]$A), TRUE)))
+  expect_error(haven_score(r, depth = 4L, check = TRUE), "check of depth two")
+  r$synthetic$layers[[1]]$est_runs <- NULL
+  expect_error(haven_score(r, depth = 4L), "0.0.0.9016")
 })
 
 test_that("HS is (h/n) W with HAVEN's degrees of freedom and interval", {

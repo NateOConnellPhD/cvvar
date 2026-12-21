@@ -29,9 +29,10 @@
 #'   (the first so many). All stored by default.
 #' @param alpha One minus the level of the interval.
 #' @param depth 2 for the half-sample estimator; 4 for the depth-4
-#'   extrapolation (needs two stored lower layers). A line
-#'   with a null run, on the full data or on a half, is scored at depth 2, and its
-#'   details say "line has null runs: scored at depth 2".
+#'   extrapolation (needs two stored lower layers), from the same number of
+#'   runs on each block as depth 2. A line with null runs is scored like any
+#'   other; its details give the null rate at each layer on the data and under
+#'   the working model (`depth$null_rate`).
 #' @param check Score the check of depth two from a second layer (lines
 #'   without null runs).
 #' @param S Sweeps to use at each lower layer (the first so many).
@@ -79,8 +80,11 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
   Lr <- if (is.null(aux_runs)) Lg else as.integer(aux_runs)
   if (Lr != Lg && (length(Lr) != 1L || is.na(Lr) || Lr < 2L || Lr > Lg))
     stop("`aux_runs` must be between 2 and the ", Lg, " run", if (Lg > 1L) "s" else "", " stored on each half.", call. = FALSE)
-  if ((depth >= 4L || check) && Lr > 1L && Lr < runs$R)
-    stop("Depth beyond 2 and the check of depth two are scored from runs made with `aux_runs = R` in this version.", call. = FALSE)
+  if (check && Lr > 1L && Lr < runs$R)
+    stop("The check of depth two is scored from runs made with `aux_runs = R` in this version.", call. = FALSE)
+  if (depth >= 4L && Lr > 1L && Lr < runs$R && length(runs$sweeps) > 1L && is.null(runs$synthetic$layers[[1]]$est_runs))
+    stop("Depth beyond 2 from fewer runs than R on each block needs each run's estimate on the lower-layer blocks of the synthetic datasets, ",
+         "which haven_runs() keeps from version 0.0.0.9016.", call. = FALSE)
   B <- if (is.null(B)) runs$B else min(as.integer(B), runs$sweeps[[1]]$sweeps)
   RQ <- if (is.null(RQ)) runs$RQ else min(as.integer(RQ), runs$RQ)
   ## the half-sample permutations are not stored with the runs (B x n integers, most of a stored run at large B);
