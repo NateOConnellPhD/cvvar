@@ -41,6 +41,8 @@
 #' @param keep_runs Keep the raw runs in the result.
 #' @param keep_first Number of half-sample splits whose runs keep every
 #'   observation's held-out contributions; see [haven_runs()].
+#' @param layer_runs Runs on each block of the layers below the half; see
+#'   [haven_runs()].
 #' @param parallel `FALSE` (the default) runs in this R session, or under the
 #'   future plan you have set yourself. `TRUE` runs on every available core
 #'   for this call; a number runs on that many cores. The results do not
@@ -84,7 +86,7 @@
 haven <- function(fit, data, K = 10L, R = 1L, metric = NULL, stratified = FALSE, design = NULL, outcome = NULL, alpha = 0.05,
                   B = 50L, RQ = 100L, wm = wm_haven(), seed = NULL, model_seed = NULL,
                   layers = NULL, S = NULL, depth = 2L, check = FALSE, keep_runs = FALSE, partitions = NULL, fold_seed = NULL, parallel = FALSE,
-                  outcome_type = NULL, aux_runs = NULL, keep_first = 50L, working_model = NULL, critical = c("derived", "t"), null_fit = c("withhold", "flag"), ...) {
+                  outcome_type = NULL, aux_runs = NULL, keep_first = 50L, working_model = NULL, layer_runs = NULL, critical = c("derived", "t"), null_fit = c("withhold", "flag"), ...) {
   env <- parent.frame()
   critical <- match.arg(critical); null_fit <- match.arg(null_fit)
   .with_parallel(parallel)
@@ -107,7 +109,7 @@ haven <- function(fit, data, K = 10L, R = 1L, metric = NULL, stratified = FALSE,
 
   runs <- haven_runs(models, X, y, design = design, metric = metric, R = R, aux_runs = aux_runs, B = B, RQ = RQ, layers = layers, S = S, wm = wm,
                      seed = seed, model_seed = model_seed, partitions = partitions, fold_seed = fold_seed, outcome_type = outcome_type,
-                     keep_first = keep_first, working_model = working_model)
+                     keep_first = keep_first, working_model = working_model, layer_runs = layer_runs)
   sc <- haven_score(runs, alpha = alpha, depth = depth, check = check, critical = critical, null_fit = null_fit)
   msg <- .wm_check_message(sc$details); if (!is.null(msg)) warning(msg, call. = FALSE)
   repro <- .reproduction_check(models, X, y, oc, runs$model_seed)

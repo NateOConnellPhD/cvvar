@@ -85,6 +85,10 @@ haven_score <- function(runs, B = NULL, RQ = NULL, alpha = 0.05, depth = 2L, che
   if (depth >= 4L && Lr > 1L && Lr < runs$R && length(runs$sweeps) > 1L && is.null(runs$synthetic$layers[[1]]$est_runs))
     stop("Depth beyond 2 from fewer runs than R on each block needs each run's estimate on the lower-layer blocks of the synthetic datasets, ",
          "which haven_runs() keeps from version 0.0.0.9016.", call. = FALSE)
+  Lk <- if (is.null(runs$layer_runs)) Lg else as.integer(runs$layer_runs)   # runs stored on each lower-layer block
+  if ((depth >= 4L || check) && length(runs$sweeps) > 1L && Lr > Lk)
+    stop("Depth beyond 2 and the check of depth two at `aux_runs` = ", Lr, " need that many runs on each lower-layer block; these runs hold ", Lk,
+         " (`layer_runs`). Score them with `aux_runs` = ", Lk, " or fewer.", call. = FALSE)
   B <- if (is.null(B)) runs$B else min(as.integer(B), runs$sweeps[[1]]$sweeps)
   RQ <- if (is.null(RQ)) runs$RQ else min(as.integer(RQ), runs$RQ)
   ## the half-sample permutations are not stored with the runs (B x n integers, most of a stored run at large B);

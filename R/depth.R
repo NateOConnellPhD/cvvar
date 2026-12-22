@@ -34,8 +34,12 @@
   }
   if (any(!is.finite(E)) || any(!is.finite(cw))) return(NULL)
   wks <- .row_var_cpp(E) - cw
-  nd <- mean(sw$null[s, , l, m] %in% TRUE)
-  nw <- mean((if (k == 1L) sy$half_null[idx, , l, m] else lay$null[idx, , l, m]) %in% TRUE)
+  ## null-run frequencies over the runs that are scored: at the top layer scored from its first Lr runs, a block is null
+  ## when one of those runs is (the lower layers hold only the runs that are scored)
+  top <- k == 1L && cc != 0
+  nd <- if (top) mean(rowSums(array(sw$n_null_runs[s, , l, m, q], c(Sk, Bk, Lr)) > 0L, dims = 2L) > 0L, na.rm = TRUE) else mean(sw$null[s, , l, m] %in% TRUE)
+  nw <- if (top) mean(rowSums(array(sy$half_n_null_runs[idx, , l, m, q], c(RQ, 2L, Lr)) > 0L, dims = 2L) > 0L, na.rm = TRUE)
+        else mean((if (k == 1L) sy$half_null[idx, , l, m] else lay$null[idx, , l, m]) %in% TRUE)
   list(a = a, Bk = Bk, Sk = Sk, Wk = mean(wks), wks = wks, Rs = Rs, Bl = Bl, cF = cF, cB = cB, null_data = nd, null_wm = nw)
 }
 

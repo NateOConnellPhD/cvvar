@@ -22,7 +22,9 @@ haven_runs(
   keep_first = 50L,
   fold_seed = NULL,
   parallel = FALSE,
-  outcome_type = NULL
+  outcome_type = NULL,
+  working_model = NULL,
+  layer_runs = NULL
 )
 }
 \arguments{
@@ -61,6 +63,8 @@ the full data, to use partitions already drawn.}
 
 \item{keep_first}{Number of top-layer sweeps whose runs keep every
 observation's held-out contributions.}
+
+\item{layer_runs}{Runs of K-fold CV on each block of the layers below the half, on the data and inside each synthetic dataset: \code{aux_runs} by default, or fewer (at least 2). With \code{aux_runs = R} and \code{layer_runs = 2} the halves and synthetic datasets carry the whole procedure and the lower layers two runs, so that \code{haven_score(aux_runs = 2, depth = 4)} scores the Cross-run depth-4 estimate from the same runs.}
 
 \item{fold_seed}{Optional \verb{function(stage, N, i, j)} or
 \verb{function(stage, N, i, j, r)} giving the seed of the fold draw of a run,

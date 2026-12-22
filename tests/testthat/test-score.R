@@ -114,6 +114,25 @@ test_that("depth 4 is scored from two runs on each block (Cross-run)", {
   expect_error(haven_score(r, depth = 4L), "0.0.0.9016")
 })
 
+test_that("the lower layers can hold fewer runs than the halves (layer_runs): Cross-run depth 4 from a Direct bank", {
+  set.seed(12); n <- 120
+  df <- data.frame(x1 = rnorm(n), x2 = rnorm(n), x3 = rnorm(n)); df$y <- 1 + df$x1 - 0.5 * df$x2 + rnorm(n)
+  fits <- list(a = lm(y ~ x1 + x2, df), b = lm(y ~ ., df))
+  run <- function(...) haven(fits, df, K = 5L, R = 6L, B = 20L, RQ = 12L, metric = c("mse", "mae"), seed = 4L, keep_runs = TRUE, outcome = "y", ...)
+  a <- run(aux_runs = 6L, layer_runs = 2L, layers = c(30L, 15L), S = c(20L, 20L))   # the whole procedure on the halves, two runs on the lower layers
+  b <- run(aux_runs = 2L, layers = c(30L, 15L), S = c(20L, 20L))                    # two runs everywhere
+  d <- run(aux_runs = 6L)                                                          # no layers
+  expect_identical(a$runs$layer_runs, 2L)
+  expect_identical(dim(a$runs$sweeps[[1]]$est_runs)[5], 6L); expect_identical(dim(a$runs$sweeps[[2]]$est_runs)[5], 2L)
+  expect_identical(dim(a$runs$synthetic$layers[[1]]$est_runs)[5], 2L)
+  expect_identical(a$lines, d$lines)                                               # adding layers leaves the lines as they were
+  sa <- haven_score(a$runs, aux_runs = 2L, depth = 4L); sb <- haven_score(b$runs, depth = 4L)
+  for (nm in names(sa$details)) { x <- sa$details[[nm]][["depth"]]; y <- sb$details[[nm]][["depth"]]
+    expect_equal(x$A, y$A); expect_equal(x$Sigma, y$Sigma); expect_equal(x$depth4$F, y$depth4$F); expect_equal(x$null_rate, y$null_rate) }
+  expect_error(haven_score(a$runs, depth = 4L), "layer_runs")                       # six runs are not stored on the lower layers
+  expect_error(run(aux_runs = 2L, layer_runs = 3L, layers = c(30L, 15L), S = 4L), "layer_runs")
+})
+
 test_that("HS is (h/n) W with HAVEN's degrees of freedom and interval", {
   set.seed(12); n <- 120
   df <- data.frame(x1 = rnorm(n), x2 = rnorm(n), x3 = rnorm(n)); df$y <- 1 + df$x1 - 0.5 * df$x2 + rnorm(n)

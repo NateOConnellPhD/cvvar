@@ -41,6 +41,13 @@
 #'   the full data, to use partitions already drawn.
 #' @param keep_first Number of top-layer sweeps whose runs keep every
 #'   observation's held-out contributions.
+#' @param layer_runs Runs of K-fold CV on each block of the layers below the
+#'   half, on the data and inside each synthetic dataset: `aux_runs` by
+#'   default, or fewer (at least 2). With `aux_runs = R` and `layer_runs = 2`
+#'   the halves and synthetic datasets carry the whole procedure and the lower
+#'   layers two runs, so that `haven_score(aux_runs = 2, depth = 4)` scores the
+#'   Cross-run depth-4 estimate from the same runs. A block's runs are the
+#'   first `layer_runs` of the runs it would get with more.
 #' @param working_model The fitted working model of an earlier call on the same
 #'   data, seed and `wm` (that call's `$working_model`), to skip fitting and
 #'   calibrating it again when several sets of models are run on one dataset.
@@ -56,7 +63,7 @@
 #' @export
 haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, aux_runs = NULL, B = 50L, RQ = 100L,
                        layers = NULL, S = NULL, wm = wm_haven(), seed = NULL, model_seed = NULL,
-                       partitions = NULL, keep_first = 50L, fold_seed = NULL, parallel = FALSE, outcome_type = NULL, working_model = NULL) {
+                       partitions = NULL, keep_first = 50L, fold_seed = NULL, parallel = FALSE, outcome_type = NULL, working_model = NULL, layer_runs = NULL) {
   t_start <- proc.time()[["elapsed"]]
   .with_parallel(parallel)
   if (inherits(models, "cv_model")) models <- list(models)
@@ -74,7 +81,7 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
   if (design$stratified && !binary) stop("Stratified folds need a binary outcome.", call. = FALSE)
   R <- as.integer(R); B <- as.integer(B); RQ <- as.integer(RQ)
   if (design$type == "loo" && R != 1L) stop("Leave-one-out has one partition: R must be 1.", call. = FALSE)
-  Lr <- .aux_runs(R, aux_runs, design)                               # runs on each half, lower-layer block and synthetic dataset
+  Lr <- .aux_runs(R, aux_runs, design); Lk <- .layer_runs(layer_runs, Lr)                               # runs on each half, lower-layer block and synthetic dataset
   h <- .half_size(design, n)
   lay <- .check_layers(layers, S, design, n, h)
   codec <- .make_codec(X); Xnum <- .encode(codec, X)
@@ -85,7 +92,7 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
   model_seed <- as.integer(model_seed)
 
   ctx <- list(X = X, y = oc$y01, binary = binary, models = models, metrics = metrics, design = design, n = n, h = h,
-              codec = codec, outcome = oc, seed = seed, model_seed = model_seed, layers = lay, fold_seed = fold_seed, R = R, Lr = Lr)
+              codec = codec, outcome = oc, seed = seed, model_seed = model_seed, layers = lay, fold_seed = fold_seed, R = R, Lr = Lr, Lk = Lk)
   ctx$xs <- lapply(models, function(m) m$prepare(X))
   ## the block engine (src/engine.cpp): every sweep block run in C++ when every model's fits are in C++ and every
   ## metric is built in, under K-fold CV; identical results to the R path, which is used otherwise
@@ -140,7 +147,7 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
 
   ## phase 2: the synthetic datasets
   parts2 <- lapply(parts, function(cx) { c2 <- cx[c("binary", "models", "metrics", "design", "n", "h", "codec", "outcome", "seed", "model_seed", "layers", "blocks",
-                                                   "nblocks", "fold_seed", "engine", "specs", "codes", "params", "R", "Lr", "syn_cross")]; c2$fw <- fw; c2 })
+                                                   "nblocks", "fold_seed", "engine", "specs", "codes", "params", "R", "Lr", "Lk", "syn_cross")]; c2$fw <- fw; c2 })
   syn_tasks <- unlist(lapply(names(parts2), function(pn) lapply(seq_len(RQ), function(r) list(type = "syn", r = r, part = pn))), recursive = FALSE)
   syn_res <- .par_lapply(syn_tasks, .run_part_task, parts = parts2)
   t3 <- proc.time()[["elapsed"]]
@@ -150,13 +157,13 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
     cx <- parts[[pn]]; sel <- vapply(tasks, `[[`, "", "part") == pn; tk <- tasks[sel]; rs <- res[sel]; ty <- vapply(tk, `[[`, "", "type"); pm <- names(cx$models)
     list(full = if (cx$engine) .collect_full_engine(rs[[which(ty == "fullchunk")]], R, pm, tn, n) else .collect_full(rs[ty == "full"], R, pm, tn, n),
          sweeps = if (cx$engine) .collect_chunks(rs[ty == "chunk"], tk[ty == "chunk"], cx, keep_first) else .collect_sweeps(rs[ty == "sweep"], tk[ty == "sweep"], cx, keep_first),
-         synthetic = .collect_syn(syn_res[vapply(syn_tasks, `[[`, "", "part") == pn], RQ, pm, tn, length(lay$a), Lr))
+         synthetic = .collect_syn(syn_res[vapply(syn_tasks, `[[`, "", "part") == pn], RQ, pm, tn, length(lay$a), Lr, Lk))
   })
   merged <- if (length(coll) == 1L) coll[[1]] else .merge_models(coll, unname(pnames), mn)
 
   out <- list(n = n, h = h, design = design, metrics = names(metrics), models = mn,
               metric_range = lapply(metrics, function(m) if (is.null(m$range)) .metric_range(m$name) else m$range), metric_scale = lapply(metrics, function(m) if (is.null(m$scale)) .metric_scale(m$name) else m$scale), outcome = oc[c("type", "levels", "positive", "class", "kind")],
-              R = R, aux_runs = Lr, B = B, RQ = RQ, layers = lay, seed = seed, model_seed = model_seed, wm = wm$name, keep_first = keep_first,
+              R = R, aux_runs = Lr, layer_runs = Lk, B = B, RQ = RQ, layers = lay, seed = seed, model_seed = model_seed, wm = wm$name, keep_first = keep_first,
               n_coef = lapply(models, function(m) if (is.null(m$n_coef)) NA_real_ else m$n_coef(ctx$xs[[m$name]])),
               full = merged$full, sweeps = merged$sweeps,
               working_model = c(fw[setdiff(names(fw), "wm")], list(fitted_for = list(seed = seed, n = n, wm = wm$name, kind = oc$kind))),
@@ -307,6 +314,14 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
   L
 }
 
+## Runs on each lower-layer block: `layer_runs`, between 2 and the runs on each half; as many as on each half by default.
+.layer_runs <- function(layer_runs, Lr) {
+  if (is.null(layer_runs)) return(Lr)
+  L <- as.integer(layer_runs)
+  if (length(L) != 1L || is.na(L) || L > Lr || L < min(2L, Lr)) stop("`layer_runs` must be between ", min(2L, Lr), " and `aux_runs` (", Lr, ").", call. = FALSE)
+  L
+}
+
 ## Layers below the half: sizes, blocks per sweep and sweeps.
 .check_layers <- function(layers, S, design, n, h) {
   if (is.null(layers) || !length(layers)) return(list(a = integer(0), B = integer(0), S = integer(0)))
@@ -345,7 +360,7 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
            lapply(seq_len(nb), function(j) {
              rows <- perm[(j - 1L) * a + seq_len(a)]
              ## the block's aux_runs runs, each with its own partition
-             r <- .combine_runs(lapply(seq_len(ctx$Lr), function(q) {
+             r <- .combine_runs(lapply(seq_len(if (k == 1L) ctx$Lr else ctx$Lk), function(q) {
                b <- .run_base(ctx$seed, q)
                .set_task_seed(if (k == 1L) .fseed(ctx, task_seed(b, "half", s, j), "half", a, s, j, q)
                               else .fseed(ctx, task_seed(b, "layer_block", k, s, j), "layer", a, s, j, q))
@@ -368,7 +383,7 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
            P <- ctx$perms[[k]][, ss, drop = FALSE]
            ## run q of the procedure on every block of the chunk; contributions kept for sweeps 1..nk
            run <- function(q, nk) .engine_blocks(ctx, ctx$xs, ctx$y, P, ss, a, nb, .block_seeds(ctx, stage, k, ss, nb, a, q), nk, TRUE, NULL)
-           .procedure_engine(ctx$Lr, run, P, ss, a, nb, length(ctx$models), length(ctx$metrics), ctx$n, if (k == 1L) ctx$keep_first else 0L)
+           .procedure_engine(if (k == 1L) ctx$Lr else ctx$Lk, run, P, ss, a, nb, length(ctx$models), length(ctx$metrics), ctx$n, if (k == 1L) ctx$keep_first else 0L)
          },
          syn = .run_synthetic(task$r, ctx))
 }
@@ -544,7 +559,7 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
     for (f in .run_fields) o[[f]] <- array(na_of[[f]], c(S, nb, L, M), d4)
     for (f in c("obs_count", "obs_sum", "obs_sumsq")) o[[f]] <- array(if (f == "obs_count") 0L else 0, c(n, L, M), d3)
     for (f in .model_fields) o[[f]] <- array(NA_integer_, c(S, nb, L), list(NULL, NULL, mn))
-    R <- ctx$Lr; d5 <- list(NULL, NULL, mn, tn, NULL)                     # each of the aux_runs runs on each block
+    R <- if (k == 1L) ctx$Lr else ctx$Lk; d5 <- list(NULL, NULL, mn, tn, NULL)                     # each of the aux_runs runs on each block
     Rk <- min(R, .KEEP_RUNS); d6 <- list(NULL, NULL, NULL, NULL, mn, tn)
     if (nk && (R == 1L || R > Rk)) o$contrib <- array(NA_real_, c(nk, nb, a, L, M), list(NULL, NULL, NULL, mn, tn))
     if (nk && R > 1L) o$run_contrib <- array(NA_real_, c(Rk, nk, nb, a, L, M), d6)
@@ -575,7 +590,7 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
   xs <- lapply(ctx$models, function(m) if (is.function(m$prepare_num)) m$prepare_num(d$X, ctx$codec) else NULL)
   need <- vapply(xs, is.null, TRUE)
   if (any(need)) { Xdf <- .decode(ctx$codec, d$X); for (l in which(need)) xs[[l]] <- ctx$models[[l]]$prepare(Xdf) }
-  R <- ctx$Lr; loo <- ctx$design$type == "loo"
+  R <- ctx$Lr; loo <- ctx$design$type == "loo"; Lk <- if (is.null(ctx$Lk)) R else ctx$Lk   # runs on each lower-layer block
   keepc <- isTRUE(ctx$syn_cross) && R >= 2L; nkc <- if (keepc) as.integer(r) else 0L; LL <- length(ctx$models); MM <- length(ctx$metrics)
   if (isTRUE(ctx$engine)) {
     ## everything in C++: the permutations and fold draws from R's generator in C++ (rrng.h), the full run, the halves
@@ -598,15 +613,16 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
       zh <- .engine_blocks(ctx, xs, y, matrix(perm, ncol = 1L), r, h, 2L, hseed, nkc, FALSE)
       list(ctr = if (keepc) { ch <- array(zh$contrib, c(2L, h, LL, MM)); list(array(zf$contrib, c(n, LL, MM)), array(ch[1L, , , ], c(h, LL, MM)), array(ch[2L, , , ], c(h, LL, MM))) },
            full = blk(zf, 1L), half = lapply(1:2, function(j) blk(zh, j)),
-           layers = lapply(seq_along(ctx$layers$a), function(k) {
+           layers = if (q > Lk) NULL else lapply(seq_along(ctx$layers$a), function(k) {
              a <- ctx$layers$a[k]; nb <- ctx$layers$B[k]
-             zk <- .engine_blocks(ctx, xs, y, matrix(pks[[k]][seq_len(a * nb)], ncol = 1L), r, a, nb, .block_seeds(ctx, "syn_layer", k + 1L, r, nb, a, q), 0L, FALSE)
-             lapply(seq_len(nb), function(j) blk(zk, j))
+             zk <- .engine_blocks(ctx, xs, y, matrix(pks[[k]][seq_len(a * nb)], ncol = 1L), r, a, nb, .block_seeds(ctx, "syn_layer", k + 1L, r, nb, a, q), nkc, FALSE)
+             structure(lapply(seq_len(nb), function(j) blk(zk, j)), lctr = if (keepc) array(zk$contrib, c(nb, a, LL, MM)))
            }))
     }
     reps <- lapply(seq_len(R), one); cross <- if (keepc) .syn_cross(lapply(reps, `[[`, "ctr"), names(ctx$models), names(ctx$metrics))
-    for (q in seq_len(R)) reps[[q]]$ctr <- NULL
-    return(c(list(ok = TRUE), .combine_syn(reps), list(sigma_ratio_max = d$sigma_ratio_max), if (keepc) list(cross = cross)))
+    lcross <- if (keepc) .syn_cross_layers(reps[seq_len(Lk)], names(ctx$models), names(ctx$metrics))
+    for (q in seq_len(R)) { reps[[q]]$ctr <- NULL; for (k in seq_along(reps[[q]]$layers)) attr(reps[[q]]$layers[[k]], "lctr") <- NULL }
+    return(c(list(ok = TRUE), .combine_syn(reps, Lk), list(sigma_ratio_max = d$sigma_ratio_max), if (keepc) list(cross = cross, cross_layers = lcross)))
   }
   .set_task_seed(task_seed(base, "syn_split", r)); perm <- sample.int(n); halves <- list(perm[seq_len(h)], perm[h + seq_len(h)])
   pks <- lapply(seq_along(ctx$layers$a), function(k) { .set_task_seed(task_seed(base, "syn_layer_perm", r, k + 1L)); sample.int(n) })
@@ -620,45 +636,67 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
     zf <- run(NULL, f); zh <- lapply(1:2, function(j) run(halves[[j]], hf[[j]]))
     list(ctr = if (keepc) list(array(zf$contrib, c(n, LL, MM)), array(zh[[1]]$contrib, c(h, LL, MM)), array(zh[[2]]$contrib, c(h, LL, MM))),
          full = strip(zf), half = lapply(zh, strip),
-         layers = lapply(seq_along(ctx$layers$a), function(k) {
+         layers = if (q > Lk) NULL else lapply(seq_along(ctx$layers$a), function(k) {
            a <- ctx$layers$a[k]; nb <- ctx$layers$B[k]; pk <- pks[[k]]
-           lapply(seq_len(nb), function(j) {
+           res <- lapply(seq_len(nb), function(j) {
              rows <- pk[(j - 1L) * a + seq_len(a)]
              .set_task_seed(.fseed(ctx, task_seed(bq, "syn_layer_block", r, k + 1L, j), "syn_layer", a, r, j, q))
              run(rows, .draw_folds(ctx$design, y[rows]))
            })
+           structure(lapply(res, strip), lctr = if (keepc) aperm(array(vapply(res, function(z) as.vector(z$contrib), numeric(a * LL * MM)), c(a, LL, MM, nb)), c(4L, 1L, 2L, 3L)))
          }))
   }
   reps <- lapply(seq_len(R), one); cross <- if (keepc) .syn_cross(lapply(reps, `[[`, "ctr"), names(ctx$models), names(ctx$metrics))
-  for (q in seq_len(R)) reps[[q]]$ctr <- NULL
-  c(list(ok = TRUE), .combine_syn(reps), list(sigma_ratio_max = d$sigma_ratio_max), if (keepc) list(cross = cross))
+    lcross <- if (keepc) .syn_cross_layers(reps[seq_len(Lk)], names(ctx$models), names(ctx$metrics))
+  for (q in seq_len(R)) { reps[[q]]$ctr <- NULL; for (k in seq_along(reps[[q]]$layers)) attr(reps[[q]]$layers[[k]], "lctr") <- NULL }
+  c(list(ok = TRUE), .combine_syn(reps, Lk), list(sigma_ratio_max = d$sigma_ratio_max), if (keepc) list(cross = cross, cross_layers = lcross))
 }
 
 ## For one synthetic dataset: ctr[[q]] holds run q's held-out contributions on the full dataset and on its two halves
 ## (each block size x models x metrics). For every block, model and metric, with each run's contributions centered at
 ## their mean, the mean over pairs of different runs of sum_i u_iq u_iq' / (N (N - 1)), N the block's size: once over
 ## all the runs (`all`) and once over the first two (`first2`). 3 (full, half 1, half 2) x models x metrics each; NA
-## where a contribution is not finite.
+## where a contribution of the runs it uses is not finite.
 .syn_cross <- function(ctr, mn, tn) {
   R <- length(ctr); L <- length(mn); M <- length(tn); dn <- list(c("full", "half1", "half2"), mn, tn)
   out <- list(all = array(NA_real_, c(3L, L, M), dn), first2 = array(NA_real_, c(3L, L, M), dn))
   for (b in 1:3) for (l in seq_len(L)) for (m in seq_len(M)) {
     E <- vapply(ctr, function(x) x[[b]][, l, m], numeric(dim(ctr[[1]][[b]])[1])); N <- nrow(E)
-    if (N < 2L || !all(is.finite(E))) next
+    if (N < 2L) next
+    ## the product of the first two runs needs those two runs only: a later run that is undefined does not remove it
+    if (all(is.finite(E[, 1:2]))) { U2 <- sweep(E[, 1:2, drop = FALSE], 2L, colMeans(E[, 1:2, drop = FALSE]), "-"); out$first2[b, l, m] <- sum(U2[, 1L] * U2[, 2L]) / (as.double(N) * (N - 1)) }
+    if (!all(is.finite(E))) next
     U <- sweep(E, 2L, colMeans(E), "-")
     out$all[b, l, m] <- (sum(rowSums(U)^2) - sum(U^2)) / (R * (R - 1)) / (as.double(N) * (N - 1))
-    out$first2[b, l, m] <- sum(U[, 1L] * U[, 2L]) / (as.double(N) * (N - 1))
   }
   out
 }
 
+## The same product on the lower-layer blocks of one synthetic dataset, over the runs made on them: reps[[q]]$layers[[k]]
+## carries run q's contributions on the layer's blocks as attribute "lctr" (blocks x block size x models x metrics). For
+## each layer, blocks x models x metrics; NA where a contribution is not finite. NULL without layers.
+.syn_cross_layers <- function(reps, mn, tn) {
+  nl <- length(reps[[1]]$layers); if (!nl) return(NULL); R <- length(reps); L <- length(mn); M <- length(tn)
+  lapply(seq_len(nl), function(k) {
+    C <- lapply(reps, function(x) attr(x$layers[[k]], "lctr")); d <- dim(C[[1]]); nb <- d[1]; N <- d[2]
+    out <- array(NA_real_, c(nb, L, M), list(NULL, mn, tn))
+    if (R < 2L || N < 2L) return(out)
+    for (j in seq_len(nb)) for (l in seq_len(L)) for (m in seq_len(M)) {
+      E <- vapply(C, function(a) a[j, , l, m], numeric(N)); if (!all(is.finite(E))) next
+      U <- sweep(E, 2L, colMeans(E), "-")
+      out[j, l, m] <- (if (R == 2L) sum(U[, 1L] * U[, 2L]) else (sum(rowSums(U)^2) - sum(U^2)) / (R * (R - 1))) / (as.double(N) * (N - 1))
+    }
+    out
+  })
+}
+
 ## The procedure's run of a synthetic dataset, of each half and of each lower-layer block, from the R runs of each.
-.combine_syn <- function(reps) {
+.combine_syn <- function(reps, Lk = length(reps)) {
   if (length(reps) == 1L) return(reps[[1]])
-  r1 <- reps[[1]]
+  r1 <- reps[[1]]; rl <- reps[seq_len(min(Lk, length(reps)))]            # the runs that were made on the lower-layer blocks
   list(full = .combine_runs(lapply(reps, `[[`, "full")),
        half = lapply(1:2, function(j) .combine_runs(lapply(reps, function(x) x$half[[j]]))),
-       layers = lapply(seq_along(r1$layers), function(k) lapply(seq_along(r1$layers[[k]]), function(j) .combine_runs(lapply(reps, function(x) x$layers[[k]][[j]])))))
+       layers = lapply(seq_along(r1$layers), function(k) lapply(seq_along(r1$layers[[k]]), function(j) .combine_runs(lapply(rl, function(x) x$layers[[k]][[j]])))))
 }
 
 ## ---- collecting task output into arrays ---------------------------------------
@@ -699,7 +737,7 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
     for (f in .run_fields) o[[f]] <- array(z[[f]], c(S, nb, L, M), d4)
     for (f in c("obs_count", "obs_sum", "obs_sumsq")) o[[f]] <- array(z[[f]], c(n, L, M), d3)
     for (f in .model_fields) o[[f]] <- array(z[[f]], c(S, nb, L), list(NULL, NULL, mn))
-    R <- ctx$Lr; Rk <- min(R, .KEEP_RUNS)                                  # each of the aux_runs runs on each block
+    R <- if (k == 1L) ctx$Lr else ctx$Lk; Rk <- min(R, .KEEP_RUNS)                                  # each of the aux_runs runs on each block
     if (nk && (R == 1L || R > Rk)) o$contrib <- array(z$contrib, c(nk, nb, a, L, M), list(NULL, NULL, NULL, mn, tn))
     if (R > 1L) for (f in .rep_fields) {
       A <- array(if (f == "n_null") NA_integer_ else NA_real_, c(S, nb, L, M, R), list(NULL, NULL, mn, tn, NULL))
@@ -721,7 +759,7 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
   })
 }
 
-.collect_syn <- function(syn, RQ, mn, tn, nlay, R = 1L) {
+.collect_syn <- function(syn, RQ, mn, tn, nlay, R = 1L, Rl = R) {
   L <- length(mn); M <- length(tn)
   nbl <- vapply(seq_len(nlay), function(k) max(0L, vapply(syn, function(z) if (isTRUE(z$ok)) length(z$layers[[k]]) else 0L, 0L)), 0L)
   z <- .collect_syn_cpp(syn, as.integer(RQ), as.integer(L), as.integer(M), as.integer(nbl))
@@ -743,8 +781,8 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
       o[[paste0("full_", f, "_runs")]] <- Fr; o[[paste0("half_", f, "_runs")]] <- Hr
     }
     ## and each run's estimate on the lower-layer blocks, for depth beyond 2 from fewer runs than R on each block
-    for (k in seq_len(nlay)) if (nbl[k] > 0L) {
-      Er <- array(NA_real_, c(RQ, nbl[k], L, M, R), list(NULL, NULL, mn, tn, NULL))
+    for (k in seq_len(nlay)) if (nbl[k] > 0L && Rl > 1L) {
+      Er <- array(NA_real_, c(RQ, nbl[k], L, M, Rl), list(NULL, NULL, mn, tn, NULL))
       for (r in seq_len(RQ)) { x <- syn[[r]]; if (!isTRUE(x$ok)) next
         for (j in seq_along(x$layers[[k]])) Er[r, j, , , ] <- x$layers[[k]][[j]]$rep$est }
       o$layers[[k]]$est_runs <- Er
@@ -756,6 +794,12 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
     for (r in seq_len(RQ)) { x <- syn[[r]]; if (!isTRUE(x$ok) || is.null(x$cross)) next
       Fc[r, , ] <- x$cross[[v]][1L, , ]; Hc[r, 1L, , ] <- x$cross[[v]][2L, , ]; Hc[r, 2L, , ] <- x$cross[[v]][3L, , ] }
     o[[paste0("full_cross_", v)]] <- Fc; o[[paste0("half_cross_", v)]] <- Hc
+  }
+  ## and on the lower-layer blocks, over the runs made on them
+  if (any(vapply(syn, function(x) !is.null(x$cross_layers), TRUE))) for (k in seq_len(nlay)) if (nbl[k] > 0L) {
+    Lc <- array(NA_real_, c(RQ, nbl[k], L, M), d4)
+    for (r in seq_len(RQ)) { x <- syn[[r]]; if (!isTRUE(x$ok) || is.null(x$cross_layers)) next; Lc[r, , , ] <- x$cross_layers[[k]] }
+    o$layers[[k]]$cross <- Lc
   }
   o
 }

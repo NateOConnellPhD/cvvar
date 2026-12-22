@@ -31,6 +31,7 @@ haven(
   aux_runs = NULL,
   keep_first = 50L,
   working_model = NULL,
+  layer_runs = NULL,
   critical = c("derived", "t"),
   null_fit = c("withhold", "flag"),
   ...
@@ -92,6 +93,8 @@ procedure on each. See \code{\link[=haven_runs]{haven_runs()}}.}
 
 \item{keep_first}{Number of half-sample splits whose runs keep every
 observation's held-out contributions; see \code{\link[=haven_runs]{haven_runs()}}.}
+
+\item{layer_runs}{Runs of K-fold CV on each block of the layers below the half, on the data and inside each synthetic dataset: \code{aux_runs} by default, or fewer (at least 2). With \code{aux_runs = R} and \code{layer_runs = 2} the halves and synthetic datasets carry the whole procedure and the lower layers two runs, so that \code{haven_score(aux_runs = 2, depth = 4)} scores the Cross-run depth-4 estimate from the same runs.}
 
 \item{working_model}{The working model of an earlier call on the same data
 and seed (\verb{$runs$working_model}), to skip fitting it again.}
