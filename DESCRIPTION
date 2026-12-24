@@ -1,7 +1,7 @@
 Package: cvvar
 Type: Package
 Title: Variance and Intervals for Cross-Validation Estimates
-Version: 0.0.0.9017
+Version: 0.0.0.9019
 Authors@R: c(person("Nathaniel", "O'Connell", role = c("aut", "cre"),
     email = "nathaniel.oconnell@wfusm.edu"),
     person("Jerome", "Friedman", role = c("ctb", "cph"), comment = "glmnet's solver in src/glmnetpp"),

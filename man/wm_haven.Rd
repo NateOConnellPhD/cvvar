@@ -13,7 +13,8 @@ wm_haven(
   ridge_rep = 5L,
   ridge_folds = 5L,
   expand = FALSE,
-  mixture = FALSE
+  mixture = FALSE,
+  refit = FALSE
 )
 
 wm_ridge(ridge_rep = 5L, ridge_folds = 10L)
@@ -37,6 +38,10 @@ to the log odds of a binary outcome's working model (see Details).}
 
 \item{mixture}{Search for a covariance mixture for the covariates of a
 continuous, positive or binary outcome's working model (see Details).}
+
+\item{refit}{With \code{expand = TRUE}, binary outcomes: fit the ridge model
+again with the chosen term among its covariates and calibrate the slope
+of the whole index (see Details).}
 }
 \value{
 An object of class \code{cv_working_model}.
@@ -74,6 +79,18 @@ degree of freedom is left. For a binary outcome one product or square of
 two standardized covariates may be added to the calibrated log odds of the
 working model, chosen by penalized likelihood with the fitted log odds as
 an offset. Count outcomes are not changed.
+
+With \code{refit = TRUE} as well (experimental, binary outcomes only) a term
+that was chosen is not added to the calibrated fit as it stands. The ridge
+logistic model is fitted again to the covariates and the term together,
+with its penalty chosen again on the same folds, and the slope factor of
+that whole index, term included, is calibrated by the procedure that
+calibrated the slope factor of the covariates, with the expanded model in
+the place of the first one: on the same calibration datasets, the
+cross-validated Brier score of the ridge fit to the covariates and the
+term is matched to its value on the data. The first fit's slopes and the
+coefficient from the offset fit are dropped. Nothing changes when no term
+was chosen.
 
 With \code{mixture = TRUE} (experimental) the covariates of a continuous,
 positive or binary outcome's working model are drawn from a mixture: the latent

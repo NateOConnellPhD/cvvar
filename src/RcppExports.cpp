@@ -857,8 +857,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // wm_cal_r_cpp
-Rcpp::NumericVector wm_cal_r_cpp(const Rcpp::List& xg, SEXP smooth, const arma::vec& b, double a1, const arma::vec& a, const arma::vec& s, double lambda, int n, double base, int r);
-RcppExport SEXP _cvvar_wm_cal_r_cpp(SEXP xgSEXP, SEXP smoothSEXP, SEXP bSEXP, SEXP a1SEXP, SEXP aSEXP, SEXP sSEXP, SEXP lambdaSEXP, SEXP nSEXP, SEXP baseSEXP, SEXP rSEXP) {
+Rcpp::NumericVector wm_cal_r_cpp(const Rcpp::List& xg, SEXP smooth, const arma::vec& b, double a1, const arma::vec& a, const arma::vec& s, double lambda, int n, double base, int r, SEXP ex);
+RcppExport SEXP _cvvar_wm_cal_r_cpp(SEXP xgSEXP, SEXP smoothSEXP, SEXP bSEXP, SEXP a1SEXP, SEXP aSEXP, SEXP sSEXP, SEXP lambdaSEXP, SEXP nSEXP, SEXP baseSEXP, SEXP rSEXP, SEXP exSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -872,7 +872,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type n(nSEXP);
     Rcpp::traits::input_parameter< double >::type base(baseSEXP);
     Rcpp::traits::input_parameter< int >::type r(rSEXP);
-    rcpp_result_gen = Rcpp::wrap(wm_cal_r_cpp(xg, smooth, b, a1, a, s, lambda, n, base, r));
+    Rcpp::traits::input_parameter< SEXP >::type ex(exSEXP);
+    rcpp_result_gen = Rcpp::wrap(wm_cal_r_cpp(xg, smooth, b, a1, a, s, lambda, n, base, r, ex));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1040,7 +1041,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_cvvar_seed_hash", (DL_FUNC) &_cvvar_seed_hash, 5},
     {"_cvvar_task_seed_cpp", (DL_FUNC) &_cvvar_task_seed_cpp, 5},
     {"_cvvar_block_seeds_cpp", (DL_FUNC) &_cvvar_block_seeds_cpp, 5},
-    {"_cvvar_wm_cal_r_cpp", (DL_FUNC) &_cvvar_wm_cal_r_cpp, 10},
+    {"_cvvar_wm_cal_r_cpp", (DL_FUNC) &_cvvar_wm_cal_r_cpp, 11},
     {"_cvvar_wm_count_r_cpp", (DL_FUNC) &_cvvar_wm_count_r_cpp, 10},
     {"_cvvar_ridge_folds_cpp", (DL_FUNC) &_cvvar_ridge_folds_cpp, 5},
     {"_cvvar_xgen_draw_cpp", (DL_FUNC) &_cvvar_xgen_draw_cpp, 2},

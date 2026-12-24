@@ -139,7 +139,7 @@ haven_runs <- function(models, x, y, design = cv_design(10L), metric, R = 1L, au
       st <- .wm_cal_root(st, fw, G)
       if (is.finite(st$cal$s) && st$need_hat) st$hat <- unlist(.par_lapply(seq_len(wm$Rc), .cal_task, st = st, out = fw, s_values = st$cal$s))
     }
-    fw <- .wm_cal_finish(fw, st)
+    fw <- .wm_cal_finish(fw, st, map = .par_lapply)
     }
     fw$seconds[["calibration"]] <- proc.time()[["elapsed"]] - tc
   }

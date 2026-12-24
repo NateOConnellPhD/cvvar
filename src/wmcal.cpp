@@ -53,19 +53,31 @@ std::vector<int> folds_of(rrng::MT& g, const std::vector<int>& idx, int nf, std:
 
 // Binary calibration dataset r (.wm_cal_r()): its CV Brier score at each slope factor s with intercept a; NA where
 // a class has fewer than 2 observations for the folds.
+// ex (wm_haven(expand = TRUE, refit = TRUE), R/wm_binary.R): a product or square of two standardized covariates that is
+// part of the index, a + b * (z1 * z2 - center) / scale. With ex$fit the ridge fit whose CV Brier score is returned has
+// the term as one more covariate; without it that fit stays on the covariates alone.
 // [[Rcpp::export(.wm_cal_r_cpp)]]
 Rcpp::NumericVector wm_cal_r_cpp(const Rcpp::List& xg, SEXP smooth, const arma::vec& b, double a1, const arma::vec& a, const arma::vec& s,
-                                 double lambda, int n, double base, int r) {
+                                 double lambda, int n, double base, int r, SEXP ex = R_NilValue) {
   rrng::MT g(seeds::task(base, "wm_cal_data", r));
   arma::mat Xs = cal_covariates(xg, smooth, n, g, seeds::task(base, "smooth_x", r, 2));
   arma::vec U(n); for (int i = 0; i < n; ++i) U[i] = g.unif_rand();
   std::vector<double> xbv = matprod(Xs.memptr(), n, Xs.n_cols, b.memptr(), b.n_elem, 1); arma::vec xbs(xbv);
+  bool fit_term = false; arma::vec zc;
+  if (!Rf_isNull(ex)) {
+    const Rcpp::List e(ex); const Rcpp::IntegerVector pr2 = e["pair"]; const Rcpp::NumericVector mu = e["mu"], sd = e["sd"];
+    const double ea = e["a"], eb = e["b"], ec = e["center"], es = e["scale"]; const int j1 = pr2[0] - 1, j2 = pr2[1] - 1;
+    zc.set_size(n);
+    for (int i = 0; i < n; ++i) { zc[i] = (((Xs(i, j1) - mu[0]) / sd[0]) * ((Xs(i, j2) - mu[1]) / sd[1]) - ec) / es; xbs[i] += ea + eb * zc[i]; }
+    fit_term = e.containsElementNamed("fit") && Rcpp::as<bool>(e["fit"]);
+  }
   std::vector<int> cases, controls; for (int i = 0; i < n; ++i) (U[i] < R::plogis(a1 + xbs[i], 0.0, 1.0, 1, 0) ? cases : controls).push_back(i);
   const int nf = std::min<int>(10, std::min(cases.size(), controls.size()));
   if (nf < 2) return Rcpp::NumericVector(s.n_elem, NA_REAL);
   rrng::MT gf(seeds::task(base, "wm_cal_folds", r)); std::vector<int> fid(n);
   folds_of(gf, cases, nf, fid); folds_of(gf, controls, nf, fid);
   arma::ivec fv(n); for (int i = 0; i < n; ++i) fv[i] = fid[i];
+  if (fit_term) { const arma::mat Xa = arma::join_rows(Xs, zc); return ridge_cal_brier(Xa, U, xbs, a, s, fv, lambda, 3); }
   return ridge_cal_brier(Xs, U, xbs, a, s, fv, lambda, 3);
 }
 

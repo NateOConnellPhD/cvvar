@@ -41,6 +41,18 @@
 #' working model, chosen by penalized likelihood with the fitted log odds as
 #' an offset. Count outcomes are not changed.
 #'
+#' With `refit = TRUE` as well (experimental, binary outcomes only) a term
+#' that was chosen is not added to the calibrated fit as it stands. The ridge
+#' logistic model is fitted again to the covariates and the term together,
+#' with its penalty chosen again on the same folds, and the slope factor of
+#' that whole index, term included, is calibrated by the procedure that
+#' calibrated the slope factor of the covariates, with the expanded model in
+#' the place of the first one: on the same calibration datasets, the
+#' cross-validated Brier score of the ridge fit to the covariates and the
+#' term is matched to its value on the data. The first fit's slopes and the
+#' coefficient from the offset fit are dropped. Nothing changes when no term
+#' was chosen.
+#'
 #' With `mixture = TRUE` (experimental) the covariates of a continuous,
 #' positive or binary outcome's working model are drawn from a mixture: the latent
 #' normal residuals of the continuous covariates have covariance `C + D` or
@@ -67,14 +79,20 @@
 #'   to the log odds of a binary outcome's working model (see Details).
 #' @param mixture Search for a covariance mixture for the covariates of a
 #'   continuous, positive or binary outcome's working model (see Details).
+#' @param refit With `expand = TRUE`, binary outcomes: fit the ridge model
+#'   again with the chosen term among its covariates and calibrate the slope
+#'   of the whole index (see Details).
 #' @return An object of class `cv_working_model`.
 #' @export
 wm_haven <- function(smooth = TRUE, Rc = 40L, s_grid = c(0.5, 0.7, 0.85, 1, 1.2, 1.5, 2, 2.5, 3, 4),
-                     floor = 1e-8, ridge_rep = 5L, ridge_folds = 5L, expand = FALSE, mixture = FALSE) {
-  structure(list(name = paste0(if (smooth) "haven" else "haven (no smoothing)", if (isTRUE(expand)) ", expanded mean" else "", if (isTRUE(mixture)) ", covariance mixture" else ""),
-                 type = "haven", smooth = isTRUE(smooth),
-                 Rc = as.integer(Rc), s_grid = s_grid, floor = floor, ridge_rep = as.integer(ridge_rep), ridge_folds = as.integer(ridge_folds),
-                 expand = isTRUE(expand), mixture = isTRUE(mixture)),
+                     floor = 1e-8, ridge_rep = 5L, ridge_folds = 5L, expand = FALSE, mixture = FALSE, refit = FALSE) {
+  if (isTRUE(refit) && !isTRUE(expand)) stop("`refit = TRUE` needs `expand = TRUE`.", call. = FALSE)
+  ## `refit` is an element of the object only when it is on, so that every other working model is the object it was
+  structure(c(list(name = paste0(if (smooth) "haven" else "haven (no smoothing)", if (isTRUE(expand)) ", expanded mean" else "", if (isTRUE(refit)) ", joint refit" else "",
+                                 if (isTRUE(mixture)) ", covariance mixture" else ""),
+                   type = "haven", smooth = isTRUE(smooth),
+                   Rc = as.integer(Rc), s_grid = s_grid, floor = floor, ridge_rep = as.integer(ridge_rep), ridge_folds = as.integer(ridge_folds),
+                   expand = isTRUE(expand), mixture = isTRUE(mixture)), if (isTRUE(refit)) list(refit = TRUE)),
             class = "cv_working_model")
 }
 
@@ -205,7 +223,7 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
 .wm_cal_r <- function(st, out, r, s_values) {
   a <- if (identical(s_values, out$wm$s_grid)) st$a_grid else vapply(s_values, st$a_of, 0)
   .wm_cal_r_cpp(out$xgen, if (out$wm$smooth) out$smooth else NULL, as.numeric(st$b), st$a1, as.numeric(a), as.numeric(s_values), st$lam,
-                as.integer(st$n), as.double(st$base), as.integer(r))
+                as.integer(st$n), as.double(st$base), as.integer(r), st$ex)
 }
 ## the R code of .wm_cal_r(), kept for checking
 .wm_cal_r_r <- function(st, out, r, s_values) {
@@ -213,10 +231,11 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
   .set_task_seed(task_seed(st$base, "wm_cal_data", r)); Xs <- .xgen_draw(out$xgen, n)
   if (out$wm$smooth) Xs <- .smooth_x(Xs, out$smooth, task_seed(st$base, "smooth_x", r, 2))
   U <- stats::runif(n); xbs <- drop(Xs %*% b)
+  if (!is.null(st$ex)) xbs <- xbs + st$ex$a + st$ex$b * .wm_binary_feature(st$ex, Xs)   # refit = TRUE: the term is part of the index
   y1 <- as.integer(U < stats::plogis(st$a1 + xbs)); fid <- .wm_sfold(y1, task_seed(st$base, "wm_cal_folds", r))
   if (is.null(fid)) return(rep(NA_real_, length(s_values)))
   a <- if (identical(s_values, out$wm$s_grid)) st$a_grid else vapply(s_values, st$a_of, 0)
-  .ridge_cal_brier(Xs, U, xbs, a, s_values, as.integer(fid), st$lam)
+  .ridge_cal_brier(if (isTRUE(st$ex$fit)) cbind(Xs, .wm_binary_feature(st$ex, Xs)) else Xs, U, xbs, a, s_values, as.integer(fid), st$lam)
 }
 ## B_M on the grid from the Rc x grid matrix G, and the root.
 .wm_cal_root <- function(st, out, G) {
@@ -234,14 +253,19 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
   st$need_hat <- TRUE
   st
 }
-.wm_cal_finish <- function(out, st) {
+## map: lapply, or .par_lapply where the calibration datasets are run as parallel tasks (refit = TRUE calibrates again)
+.wm_cal_finish <- function(out, st, map = lapply) {
   cal <- st$cal
   if (!is.null(st$hat)) cal$B_M_s <- if (sum(is.finite(st$hat)) < out$wm$Rc / 2) NA_real_ else mean(st$hat, na.rm = TRUE)
   a_s <- st$a_of(cal$s); if (!is.finite(a_s)) { a_s <- st$th[1]; cal$s <- 1; cal$flag <- paste(cal$flag, "intercept_failed") }
   cal$a <- a_s; cal$sd_after <- cal$s * cal$sd_before
   out$theta <- c(a_s, cal$s * st$b); out$calibration <- cal
   ## expand = TRUE: one product or square may be added to the calibrated log odds (R/wm_binary.R)
-  if (isTRUE(out$wm$expand) && identical(out$wm$type, "haven")) out$expand_binary <- .wm_binary_update(out$theta, st$X, st$y)
+  if (isTRUE(out$wm$expand) && identical(out$wm$type, "haven")) {
+    out$expand_binary <- .wm_binary_update(out$theta, st$X, st$y)
+    ## refit = TRUE: with a term chosen, the ridge fit and the calibration are done again with the term in the index
+    if (isTRUE(out$wm$refit)) out <- .wm_binary_joint(out, st, map)
+  }
   out
 }
 

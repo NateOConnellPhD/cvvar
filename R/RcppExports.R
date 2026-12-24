@@ -221,8 +221,8 @@
     .Call(`_cvvar_block_seeds_cpp`, base, stage, k, ss, nb)
 }
 
-.wm_cal_r_cpp <- function(xg, smooth, b, a1, a, s, lambda, n, base, r) {
-    .Call(`_cvvar_wm_cal_r_cpp`, xg, smooth, b, a1, a, s, lambda, n, base, r)
+.wm_cal_r_cpp <- function(xg, smooth, b, a1, a, s, lambda, n, base, r, ex = NULL) {
+    .Call(`_cvvar_wm_cal_r_cpp`, xg, smooth, b, a1, a, s, lambda, n, base, r, ex)
 }
 
 .wm_count_r_cpp <- function(xg, smooth, b, a, s, phi, lambda, n, base, r) {
