@@ -8,9 +8,11 @@
 
 SIM_BASE_SEED <- 20260920L
 SIM_RNG_KIND  <- c("Mersenne-Twister", "Inversion", "Rejection")
-SIM_DGMS <- list(binary = c("additive", "interaction", "rare_interaction", "rare_additive", "product", "add_low", "add_high", "disc"),
-                 continuous = c("additive", "interaction", "product", "add_low", "add_high", "disc"))      # append only (seeds use the position)
-SIM_XLAWS <- c("copula", "signmix")
+SIM_SIGNAL_DGMS <- c("additive_b", "additive_spread", "additive_dense", "interaction_spread", "interaction_dense")   # other signal profiles (the xplace and xsignal arms)
+SIM_DGMS <- list(binary = c("additive", "interaction", "rare_interaction", "rare_additive", "product", "add_low", "add_high", "disc", SIM_SIGNAL_DGMS),
+                 continuous = c("additive", "interaction", "product", "add_low", "add_high", "disc", SIM_SIGNAL_DGMS))      # append only (seeds use the position)
+SIM_XLAWS <- c("copula", "signmix", "factor", "blocks", "group", "tcopula")      # append only (seeds use the position)
+SIM_XDEP_LAWS <- c("factor", "blocks", "group", "tcopula")                        # the laws with dependence among the covariates (the xdep arm)
 SIM_FOLD_RULES <- c("fixed", "stratified")
 SIM_ELAWS <- c("t5", "normal", "skew_x")
 SIM_MIN_CASES <- 2L
@@ -61,7 +63,47 @@ sim_make_noise <- function(n, p_noise) {
   for (j in seq_len(p_noise)) W[, j] <- switch(kind[j], n = rnorm(n), t = rt(n, df = 5) / sqrt(5 / 3), b = rbinom(n, 1, 0.5))
   W
 }
+## ---- covariates with dependence (the xdep arm) ----------------------------------------------------
+## The same fourteen columns with the same marginal distributions, and the same kinds of noise column, drawn with
+## dependence. Every continuous column is the marginal transform of a standard normal latent variable that "copula"
+## uses, and a discrete column is a latent variable cut at the quantiles of its probabilities; only the joint law of
+## the latent variables changes. Under "copula" all of them are independent.
+##   factor   one common factor: every two latent variables (signal, discrete and noise columns alike) have correlation 0.35
+##   blocks   correlated blocks: x1 to x4 with x6 and x7; x5, x9, x11, x12 with x8, x10 and z1; noise columns in blocks of
+##            five. Correlation 0.7 within a block and 0.2 between blocks
+##   group    the correlation depends on a binary column: in the rows with x6 = 1 every two continuous latent variables
+##            (signal and noise) have correlation 0.7, in the rows with x6 = 0 they are independent. The discrete columns
+##            are drawn as under "copula"
+##   tcopula  the factor law with one scale per row: the latent variables are divided by sqrt(chi-square_4 / 4), a t copula
+##            with 4 degrees of freedom, so a row tends to be extreme in every column at once
+sim_noise_kind <- function(p_noise) rep(c("n", "t", "b"), times = c(ceiling(0.7 * p_noise), ceiling(0.2 * p_noise), p_noise))[seq_len(p_noise)]
+sim_unit <- function(u) pmin(pmax(u, 1e-10), 1 - 1e-10)
+sim_noise_from_latent <- function(L) {                 # L: n x p_noise standard normal latent variables; the kinds of sim_make_noise()
+  p <- ncol(L); kind <- sim_noise_kind(p); W <- matrix(NA_real_, nrow(L), p, dimnames = list(NULL, paste0("w", seq_len(p))))
+  for (j in seq_len(p)) W[, j] <- switch(kind[j], n = L[, j], t = qt(sim_unit(pnorm(L[, j])), df = 5) / sqrt(5 / 3), b = as.numeric(L[, j] > 0))
+  W
+}
+sim_discrete_from_latent <- function(D) list(x6 = as.numeric(D[, 1] > qnorm(0.6)), x7 = as.numeric(D[, 2] > 0), x8 = (D[, 3] > qnorm(0.6)) + (D[, 3] > qnorm(0.9)),
+                                             x10 = as.numeric(D[, 4] > 0), z1 = as.numeric(D[, 5] > qnorm(0.97)))
+sim_make_X_dep <- function(n, xlaw, p_noise = 0L) {
+  q <- 13L + p_noise                                   # latent variables: 8 continuous (x1, x2, x3, x4, x5, x9, x11, x12), 5 discrete (x6, x7, x8, x10, z1), the noise columns
+  E <- matrix(rnorm(n * q), n, q); Fc <- rnorm(n)
+  if (xlaw == "factor") {
+    L <- sqrt(0.35) * Fc + sqrt(0.65) * E; d <- sim_discrete_from_latent(L[, 9:13, drop = FALSE])
+  } else if (xlaw == "blocks") {
+    b <- c(1L, 1L, 1L, 1L, 2L, 2L, 2L, 2L, 1L, 1L, 2L, 2L, 2L, if (p_noise) 3L + (seq_len(p_noise) - 1L) %/% 5L)
+    H <- matrix(rnorm(n * max(b)), n, max(b)); L <- sqrt(0.2) * Fc + sqrt(0.5) * H[, b, drop = FALSE] + sqrt(0.3) * E
+    d <- sim_discrete_from_latent(L[, 9:13, drop = FALSE])
+  } else if (xlaw == "group") {
+    d <- sim_draw_discrete(n); g <- d$x6 == 1; L <- E; L[g, ] <- sqrt(0.7) * Fc[g] + sqrt(0.3) * E[g, , drop = FALSE]
+  } else if (xlaw == "tcopula") {
+    S <- sqrt(rchisq(n, df = 4) / 4); L <- qnorm(sim_unit(pt((sqrt(0.35) * Fc + sqrt(0.65) * E) / S, df = 4))); d <- sim_discrete_from_latent(L[, 9:13, drop = FALSE])
+  } else stop("Unknown covariate law: ", xlaw)
+  X <- sim_assemble_X(sim_latent_to_continuous(L[, 1:8, drop = FALSE]), d$x6, d$x7, d$x8, d$x10, d$z1)
+  if (p_noise) cbind(X, sim_noise_from_latent(L[, 13L + seq_len(p_noise), drop = FALSE])) else X
+}
 sim_make_X <- function(n, xlaw = "copula", p_noise = 0L) {
+  if (xlaw %in% SIM_XDEP_LAWS) return(sim_make_X_dep(n, xlaw, p_noise))
   X <- if (xlaw == "copula") sim_make_X_copula(n) else if (xlaw == "signmix") sim_make_X_signmix(n) else stop("Unknown covariate law: ", xlaw)
   W <- sim_make_noise(n, p_noise)
   if (is.null(W)) X else cbind(X, W)
@@ -72,17 +114,41 @@ sim_clamp_prob <- function(p, eps = 1e-5) pmin(pmax(as.numeric(p), eps), 1 - eps
 sim_eta_additive <- function(X) 0.75 * X[, "x1"] - 0.55 * X[, "x2"] + 0.45 * X[, "x3"] + 0.50 * X[, "x5"] +
   0.55 * X[, "x6"] + 0.45 * X[, "x8_2"] + 0.25 * X[, "x11"]
 sim_p_additive <- function(X, intercept = -1.85, gamma = 1) plogis(intercept + gamma * sim_eta_additive(X))
-sim_p_interaction <- function(X, intercept = -3.4) {
+sim_logit_interaction <- function(X, intercept = -3.4) {
   x1 <- X[, "x1"]; x2 <- X[, "x2"]; x3 <- X[, "x3"]; x4 <- X[, "x4"]; x5 <- X[, "x5"]; x6 <- X[, "x6"]
   x8_1 <- X[, "x8_1"]; x8_2 <- X[, "x8_2"]; z1 <- X[, "z1"]; x11 <- X[, "x11"]; x12 <- X[, "x12"]
-  plogis(intercept + 1.2 * x1 + 0.9 * x2 + 1.9 * (x3^2 - 1) + 0.3 * x4 + 1.0 * x5 + 0.6 * x6 +
-           0.3 * x8_1 + 0.6 * x8_2 + 3.5 * z1 + 3.2 * sin(x11) + 1.8 * (x12 > 1.2) +
-           0.35 * (x2^3 - 3 * x2) + 0.40 * (x1 * x2) + 0.45 * (x1 * x6) + 0.30 * (x3 * x8_2) + 0.35 * (x11 * (x12 > 1.2)))
+  intercept + 1.2 * x1 + 0.9 * x2 + 1.9 * (x3^2 - 1) + 0.3 * x4 + 1.0 * x5 + 0.6 * x6 +
+    0.3 * x8_1 + 0.6 * x8_2 + 3.5 * z1 + 3.2 * sin(x11) + 1.8 * (x12 > 1.2) +
+    0.35 * (x2^3 - 3 * x2) + 0.40 * (x1 * x2) + 0.45 * (x1 * x6) + 0.30 * (x3 * x8_2) + 0.35 * (x11 * (x12 > 1.2))
 }
+sim_p_interaction <- function(X, intercept = -3.4) plogis(sim_logit_interaction(X, intercept))
 sim_p_product <- function(X, intercept = -1.75) plogis(intercept + 0.8 * X[, "x1"] + 1.5 * X[, "x1"] * X[, "x2"] +
                                                          1.0 * X[, "x3"] * X[, "x5"] + 0.6 * X[, "x6"] + 0.5 * X[, "x11"])
 sim_p_disc <- function(X, intercept = -3.0) plogis(intercept + 2.8 * (X[, "x1"]^2 + X[, "x3"]^2 < 1.4) + 0.5 * X[, "x5"] + 0.6 * X[, "x6"])
+## ---- other signal profiles ---------------------------------------------------------------------
+## additive_b: the additive form with its signal on the columns that carry none in "additive": x9 (SD 3), x12 (beta), x4
+## (SD 0.25), the balanced binary columns x7 and x10 and the rare binary column z1. Effects per SD in the order of
+## "additive"'s, scaled so that under "copula" the index has the variance of "additive"'s (1.72); the binary intercept
+## gives the same mean logit.
+sim_eta_additive_b <- function(X) 0.9885 * (0.30 * X[, "x9"] - 0.55 * X[, "x12"] + 1.80 * X[, "x4"] + 1.00 * X[, "x7"] + 0.55 * X[, "x10"] + 2.00 * X[, "z1"])
+## <base>_spread and <base>_dense: the base population with signal in the noise columns as well, on every fourth of them
+## (spread) or on all of them (dense): equal effects per SD with alternating signs, scaled so that under "copula" the
+## noise columns add to the index (the logit, or the mean) as much variance as the base population's index has. For a
+## binary outcome the intercept is shifted so that the prevalence stays the base population's (0.23 and 0.22 under
+## "copula"); for a continuous outcome the error scale is the base population's, so R2 rises (0.50 to 0.66).
+SIM_BASE_VAR <- list(binary = c(additive = 1.72, interaction = 112.4), continuous = c(additive = 1.72, interaction = 1.80))
+SIM_EXTRA_SHIFT <- c(additive = -0.29, interaction = -5.9)
+sim_extra_signal <- function(X, layout, v) {
+  W <- X[, grep("^w[0-9]+$", colnames(X)), drop = FALSE]; p <- ncol(W); if (!p) stop("The ", layout, " profile needs noise columns.")
+  j <- if (layout == "spread") seq.int(1L, p, by = 4L) else seq_len(p); Z <- W[, j, drop = FALSE]
+  b <- sim_noise_kind(p)[j] == "b"; if (any(b)) Z[, b] <- 2 * Z[, b] - 1                 # a binary column as -1 and 1: unit variance, as the other kinds
+  sqrt(v / length(j)) * drop(Z %*% rep_len(c(1, -1), length(j)))
+}
+sim_profile_of <- function(dgm) { m <- regmatches(dgm, regexec("^(additive|interaction)_(spread|dense)$", dgm))[[1]]; if (length(m)) list(base = m[2], layout = m[3]) else NULL }
 sim_p_from_X <- function(dgm, X) switch(dgm,
+  additive_b = plogis(-2.41 + sim_eta_additive_b(X)),
+  additive_spread = , additive_dense = , interaction_spread = , interaction_dense = {
+    f <- sim_profile_of(dgm); plogis((if (f$base == "additive") -1.85 + sim_eta_additive(X) else sim_logit_interaction(X, -3.4)) + SIM_EXTRA_SHIFT[[f$base]] + sim_extra_signal(X, f$layout, SIM_BASE_VAR$binary[[f$base]])) },
   additive = sim_p_additive(X), add_low = sim_p_additive(X, -1.3777, 0.28), add_high = sim_p_additive(X, -2.2548, 1.35),
   interaction = sim_p_interaction(X, -3.4), rare_interaction = sim_p_interaction(X, -6.5), rare_additive = sim_p_additive(X, -4.0),
   product = sim_p_product(X), disc = sim_p_disc(X), stop("Unknown DGM: ", dgm))
@@ -100,9 +166,12 @@ sim_m_interaction <- function(X) {
 }
 sim_m_product <- function(X) 0.8 * X[, "x1"] + 1.5 * X[, "x1"] * X[, "x2"] + 1.0 * X[, "x3"] * X[, "x5"] + 0.6 * X[, "x6"] + 0.5 * X[, "x11"]
 sim_m_disc <- function(X) 2.8 * (X[, "x1"]^2 + X[, "x3"]^2 < 1.4) + 0.5 * X[, "x5"] + 0.6 * X[, "x6"]
-sim_m_from_X <- function(dgm, X) switch(dgm, additive = , add_low = , add_high = sim_eta_additive(X), interaction = sim_m_interaction(X),
+sim_m_from_X <- function(dgm, X) switch(dgm, additive_b = sim_eta_additive_b(X),
+                                        additive_spread = , additive_dense = , interaction_spread = , interaction_dense = {
+                                          f <- sim_profile_of(dgm); sim_m_from_X(f$base, X) + sim_extra_signal(X, f$layout, SIM_BASE_VAR$continuous[[f$base]]) },
+                                        additive = , add_low = , add_high = sim_eta_additive(X), interaction = sim_m_interaction(X),
                                         product = sim_m_product(X), disc = sim_m_disc(X), stop("Unknown DGM: ", dgm))
-sim_s0_of <- function(dgm) switch(dgm, additive = 1.2405, add_low = 2.9531, add_high = 0.6203, interaction = 1.2633, product = 2.2176, disc = 1.4223, stop("Unknown DGM: ", dgm))
+sim_s0_of <- function(dgm) switch(dgm, additive_b = , additive_spread = , additive_dense = 1.2405, interaction_spread = , interaction_dense = 1.2633, additive = 1.2405, add_low = 2.9531, add_high = 0.6203, interaction = 1.2633, product = 2.2176, disc = 1.4223, stop("Unknown DGM: ", dgm))
 sim_sigma_from_X <- function(dgm, X) sim_s0_of(dgm) * exp(0.2 * X[, "x1"])
 ## standardized errors (mean 0, variance 1); skew_x: gamma errors, shape 2 where x3 < 0 and 20 where x3 >= 0
 sim_draw_eps <- function(n, elaw, X) switch(elaw, t5 = rt(n, df = 5) * sqrt(3 / 5), normal = rnorm(n),
@@ -155,7 +224,19 @@ sim_new_arms <- function(part) list(
   list(arm = "pm",      dgm = c("additive", "interaction"), n = 250L, p_noise = 15L),
   list(arm = "loo",     dgm = c("additive", "interaction"), n = c(80L, 100L), K = "loo"),
   list(arm = "hdlarge", dgm = c("additive", "interaction"), n = 1000L, p_noise = 1200L, models = "lasso"),
-  list(arm = "hdlarge2k", dgm = c("additive", "interaction"), n = 2000L, p_noise = 2400L, models = "lasso"))
+  list(arm = "hdlarge2k", dgm = c("additive", "interaction"), n = 2000L, p_noise = 2400L, models = "lasso"),
+  ## covariates with dependence: the reference populations under each law, with twenty noise columns at n = 250, and the
+  ## two correlated laws with 300 noise columns at n = 250. Each has the same setting under "copula" in the grid.
+  list(arm = "xdep",    dgm = c("additive", "interaction"), xlaw = SIM_XDEP_LAWS, n = c(80L, 250L, 1000L)),
+  list(arm = "xdep",    dgm = c("additive", "interaction"), xlaw = SIM_XDEP_LAWS, n = 250L, p_noise = 20L),
+  list(arm = "xdep",    dgm = c("additive", "interaction"), xlaw = c("factor", "blocks"), n = 250L, p_noise = 300L, models = c("lasso", "knn", "cart", "rf")),
+  ## signal in the noise columns: on every fourth (spread) and on all (dense), with 20 and with 300 of them at n = 250,
+  ## under the independent law and the blocks law. The grid and the xdep arm have the same settings with no signal there.
+  list(arm = "xsignal", dgm = c("additive_spread", "additive_dense", "interaction_spread", "interaction_dense"), xlaw = c("copula", "blocks"), n = 250L, p_noise = 20L),
+  list(arm = "xsignal", dgm = c("additive_spread", "additive_dense", "interaction_spread", "interaction_dense"), xlaw = c("copula", "blocks"), n = 250L, p_noise = 300L, models = c("lasso", "knn", "cart", "rf")),
+  ## the additive signal on the other columns, under the independent law and the blocks law
+  list(arm = "xplace",  dgm = "additive_b", xlaw = c("copula", "blocks"), n = c(80L, 250L, 1000L)))
+SIM_ROBUST_ARMS <- c("xdep", "xsignal", "xplace")                                     # the arms of the robustness run
 
 SIM_TRUTH_BY_N <- c(`80` = 3000L, `100` = 3000L, `250` = 2000L, `500` = 1500L, `1000` = 1000L, `2000` = 1000L)
 
