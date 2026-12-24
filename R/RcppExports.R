@@ -133,12 +133,32 @@
     .Call(`_cvvar_ridge_logit_cv_path`, X, y, lambda, foldid)
 }
 
-.ridge_cal_brier <- function(X, U, xb, a, s, foldid, lambda, min_count = 3L) {
-    .Call(`_cvvar_ridge_cal_brier`, X, U, xb, a, s, foldid, lambda, min_count)
+.ridge_cal_brier <- function(X, U, xb, a, s, foldid, lambda, min_count = 3L, lava_u = 0.0) {
+    .Call(`_cvvar_ridge_cal_brier`, X, U, xb, a, s, foldid, lambda, min_count, lava_u)
 }
 
 .ridge_ls_cv <- function(X, y, foldid, nlam = 100L) {
     .Call(`_cvvar_ridge_ls_cv`, X, y, foldid, nlam)
+}
+
+.lava_solve <- function(Zt, y, r, u, theta, binary, newton = TRUE) {
+    .Call(`_cvvar_lava_solve`, Zt, y, r, u, theta, binary, newton)
+}
+
+.lava_logit_cv <- function(X, y, lambda, foldid, fr, patience = 0L, absolute = FALSE) {
+    .Call(`_cvvar_lava_logit_cv`, X, y, lambda, foldid, fr, patience, absolute)
+}
+
+.lava_logit_fit <- function(X, y, lambda, frac) {
+    .Call(`_cvvar_lava_logit_fit`, X, y, lambda, frac)
+}
+
+.lava_ls_cv <- function(X, y, foldid, lam, fr, patience = 0L) {
+    .Call(`_cvvar_lava_ls_cv`, X, y, foldid, lam, fr, patience)
+}
+
+.lava_ls_fit <- function(X, y, lam, frac) {
+    .Call(`_cvvar_lava_ls_fit`, X, y, lam, frac)
 }
 
 .rpart_own_state_cpp <- function() {
@@ -252,3 +272,4 @@
 .smooth_fit_cpp <- function(X, cont_idx) {
     .Call(`_cvvar_smooth_fit_cpp`, X, cont_idx)
 }
+

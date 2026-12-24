@@ -11,7 +11,7 @@
 
 Rcpp::NumericMatrix draw_covariates_mt(const Rcpp::List& xg, int m, rrng::MT& g);
 Rcpp::NumericVector ridge_cal_brier(const arma::mat& X, const arma::vec& U, const arma::vec& xb, const arma::vec& a,
-                                    const arma::vec& s, const arma::ivec& foldid, double lambda, int min_count);
+                                    const arma::vec& s, const arma::ivec& foldid, double lambda, int min_count, double lava_u);
 Rcpp::NumericVector ridge_cal_pois(const arma::mat& X, const arma::vec& U, const arma::vec& xb, const arma::vec& a, const arma::vec& s,
                                    const arma::vec& phi, const arma::ivec& foldid, double lambda, bool observed);
 
@@ -63,7 +63,7 @@ Rcpp::NumericVector wm_cal_r_cpp(const Rcpp::List& xg, SEXP smooth, const arma::
   arma::mat Xs = cal_covariates(xg, smooth, n, g, seeds::task(base, "smooth_x", r, 2));
   arma::vec U(n); for (int i = 0; i < n; ++i) U[i] = g.unif_rand();
   std::vector<double> xbv = matprod(Xs.memptr(), n, Xs.n_cols, b.memptr(), b.n_elem, 1); arma::vec xbs(xbv);
-  bool fit_term = false; arma::mat zc;                     // one column for each term (ex itself, or the terms of ex$terms)
+  bool fit_term = false; double lava_u = 0.0; arma::mat zc;                     // one column for each term (ex itself, or the terms of ex$terms)
   if (!Rf_isNull(ex)) {
     const Rcpp::List e(ex); const bool many = e.containsElementNamed("terms") && !Rf_isNull(e["terms"]);
     const Rcpp::List tl = many ? Rcpp::List(e["terms"]) : Rcpp::List::create(e); const int nt = tl.size();
@@ -74,6 +74,7 @@ Rcpp::NumericVector wm_cal_r_cpp(const Rcpp::List& xg, SEXP smooth, const arma::
       for (int i = 0; i < n; ++i) { zc(i, k) = (((Xs(i, j1) - mu[0]) / sd[0]) * ((Xs(i, j2) - mu[1]) / sd[1]) - ec) / es; xbs[i] += ea + eb * zc(i, k); }
     }
     fit_term = e.containsElementNamed("fit") && Rcpp::as<bool>(e["fit"]);
+    if (e.containsElementNamed("lava") && !Rf_isNull(e["lava"])) lava_u = Rcpp::as<double>(e["lava"]);  // the score is the LAVA fit's, at this threshold
   }
   std::vector<int> cases, controls; for (int i = 0; i < n; ++i) (U[i] < R::plogis(a1 + xbs[i], 0.0, 1.0, 1, 0) ? cases : controls).push_back(i);
   const int nf = std::min<int>(10, std::min(cases.size(), controls.size()));
@@ -81,8 +82,8 @@ Rcpp::NumericVector wm_cal_r_cpp(const Rcpp::List& xg, SEXP smooth, const arma::
   rrng::MT gf(seeds::task(base, "wm_cal_folds", r)); std::vector<int> fid(n);
   folds_of(gf, cases, nf, fid); folds_of(gf, controls, nf, fid);
   arma::ivec fv(n); for (int i = 0; i < n; ++i) fv[i] = fid[i];
-  if (fit_term) { const arma::mat Xa = arma::join_rows(Xs, zc); return ridge_cal_brier(Xa, U, xbs, a, s, fv, lambda, 3); }
-  return ridge_cal_brier(Xs, U, xbs, a, s, fv, lambda, 3);
+  if (fit_term && zc.n_cols) { const arma::mat Xa = arma::join_rows(Xs, zc); return ridge_cal_brier(Xa, U, xbs, a, s, fv, lambda, 3, lava_u); }
+  return ridge_cal_brier(Xs, U, xbs, a, s, fv, lambda, 3, lava_u);
 }
 
 // Count calibration dataset r (.wm_count_r()): ridge's CV Poisson deviance at each grid value.

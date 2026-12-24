@@ -14,7 +14,8 @@ wm_haven(
   ridge_folds = 5L,
   expand = FALSE,
   mixture = FALSE,
-  refit = FALSE
+  refit = FALSE,
+  lava = FALSE
 )
 
 wm_ridge(ridge_rep = 5L, ridge_folds = 10L)
@@ -42,6 +43,11 @@ continuous, positive or binary outcome's working model (see Details).}
 \item{refit}{With \code{expand = TRUE}, binary outcomes: fit the ridge model
 again with the chosen terms among its covariates, calibrate the slope
 of the whole index, and search on until no term passes (see Details).}
+
+\item{lava}{With \code{expand = TRUE} and \code{refit = TRUE} (experimental): on
+the columns of the working model, replace the ridge fit by the LAVA fit,
+a dense ridge part plus a sparse part, where its cross-validated error is
+smaller (see Details).}
 }
 \value{
 An object of class \code{cv_working_model}.
@@ -95,6 +101,24 @@ chosen and with the same rule; a candidate that passes is the next term,
 and the steps repeat until none does. The first fit's slopes and the
 coefficients from the offset fits are dropped. Nothing changes when the
 first search chose nothing.
+
+With \code{lava = TRUE} as well (experimental) the working model's fit on its
+columns, the covariates and the terms chosen, is the LAVA fit of
+Chernozhukov, Hansen and Liao (2017) where that has the smaller
+cross-validated error. The slope is a dense part plus a sparse part, the
+dense part with the ridge penalty of the ridge fit and the sparse part
+with an absolute-value penalty, so that a few large slopes are not shrunk
+as the many small ones are. The sparse part's penalty is a fraction of the
+smallest one at which the fit is the ridge fit; the fraction is chosen
+among \code{10^(-j/10)}, \code{j = 0, ..., 20}, on the ridge fit's folds by its
+criterion, tried from 1 downward until the error has stopped improving,
+and fraction 1 leaves the ridge fit and everything after it unchanged. For
+a continuous outcome the mean, the residual scale (with the degrees of
+freedom of the fit at fixed penalties) and what is fitted to the residuals
+are then the LAVA fit's. For a binary outcome the slope factor of the
+LAVA index is calibrated as the ridge index's is, with the LAVA fit at the
+working model's two penalties in the ridge fit's place on the data and on
+the calibration datasets.
 
 With \code{mixture = TRUE} (experimental) the covariates of a continuous,
 positive or binary outcome's working model are drawn from a mixture: the latent

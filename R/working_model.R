@@ -57,6 +57,24 @@
 #' coefficients from the offset fits are dropped. Nothing changes when the
 #' first search chose nothing.
 #'
+#' With `lava = TRUE` as well (experimental) the working model's fit on its
+#' columns, the covariates and the terms chosen, is the LAVA fit of
+#' Chernozhukov, Hansen and Liao (2017) where that has the smaller
+#' cross-validated error. The slope is a dense part plus a sparse part, the
+#' dense part with the ridge penalty of the ridge fit and the sparse part
+#' with an absolute-value penalty, so that a few large slopes are not shrunk
+#' as the many small ones are. The sparse part's penalty is a fraction of the
+#' smallest one at which the fit is the ridge fit; the fraction is chosen
+#' among `10^(-j/10)`, `j = 0, ..., 20`, on the ridge fit's folds by its
+#' criterion, tried from 1 downward until the error has stopped improving,
+#' and fraction 1 leaves the ridge fit and everything after it unchanged. For
+#' a continuous outcome the mean, the residual scale (with the degrees of
+#' freedom of the fit at fixed penalties) and what is fitted to the residuals
+#' are then the LAVA fit's. For a binary outcome the slope factor of the
+#' LAVA index is calibrated as the ridge index's is, with the LAVA fit at the
+#' working model's two penalties in the ridge fit's place on the data and on
+#' the calibration datasets.
+#'
 #' With `mixture = TRUE` (experimental) the covariates of a continuous,
 #' positive or binary outcome's working model are drawn from a mixture: the latent
 #' normal residuals of the continuous covariates have covariance `C + D` or
@@ -86,17 +104,22 @@
 #' @param refit With `expand = TRUE`, binary outcomes: fit the ridge model
 #'   again with the chosen terms among its covariates, calibrate the slope
 #'   of the whole index, and search on until no term passes (see Details).
+#' @param lava With `expand = TRUE` and `refit = TRUE` (experimental): on
+#'   the columns of the working model, replace the ridge fit by the LAVA fit,
+#'   a dense ridge part plus a sparse part, where its cross-validated error is
+#'   smaller (see Details).
 #' @return An object of class `cv_working_model`.
 #' @export
 wm_haven <- function(smooth = TRUE, Rc = 40L, s_grid = c(0.5, 0.7, 0.85, 1, 1.2, 1.5, 2, 2.5, 3, 4),
-                     floor = 1e-8, ridge_rep = 5L, ridge_folds = 5L, expand = FALSE, mixture = FALSE, refit = FALSE) {
+                     floor = 1e-8, ridge_rep = 5L, ridge_folds = 5L, expand = FALSE, mixture = FALSE, refit = FALSE, lava = FALSE) {
   if (isTRUE(refit) && !isTRUE(expand)) stop("`refit = TRUE` needs `expand = TRUE`.", call. = FALSE)
+  if (isTRUE(lava) && !(isTRUE(expand) && isTRUE(refit))) stop("`lava = TRUE` needs `expand = TRUE` and `refit = TRUE`.", call. = FALSE)
   ## `refit` is an element of the object only when it is on, so that every other working model is the object it was
-  structure(c(list(name = paste0(if (smooth) "haven" else "haven (no smoothing)", if (isTRUE(expand)) ", expanded mean" else "", if (isTRUE(refit)) ", joint refit" else "",
+  structure(c(list(name = paste0(if (smooth) "haven" else "haven (no smoothing)", if (isTRUE(expand)) ", expanded mean" else "", if (isTRUE(refit)) ", joint refit" else "", if (isTRUE(lava)) ", LAVA" else "",
                                  if (isTRUE(mixture)) ", covariance mixture" else ""),
                    type = "haven", smooth = isTRUE(smooth),
                    Rc = as.integer(Rc), s_grid = s_grid, floor = floor, ridge_rep = as.integer(ridge_rep), ridge_folds = as.integer(ridge_folds),
-                   expand = isTRUE(expand), mixture = isTRUE(mixture)), if (isTRUE(refit)) list(refit = TRUE)),
+                   expand = isTRUE(expand), mixture = isTRUE(mixture)), if (isTRUE(refit)) list(refit = TRUE), if (isTRUE(lava)) list(lava = TRUE)),
             class = "cv_working_model")
 }
 
@@ -169,7 +192,15 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
     ## The slopes of the covariates stay in ridge$beta and the slopes of the products go to expand$gamma, so that
     ## every use of ridge$beta with the covariates alone is unchanged and the products are added where the mean is used.
     ex <- if (isTRUE(wm$expand) && wm$type == "haven") .wm_mean_terms(X, y) else NULL
-    rg <- .ridge_continuous(if (length(ex$pairs)) cbind(X, .wm_products(ex, X)) else X, y, wm$ridge_rep, wm$ridge_folds, task_seed(base, "wm_ridge"))
+    Dd <- if (length(ex$pairs)) cbind(X, .wm_products(ex, X)) else X
+    rg <- .ridge_continuous(Dd, y, wm$ridge_rep, wm$ridge_folds, task_seed(base, "wm_ridge"))
+    ## lava = TRUE: on the same columns the LAVA fit takes the ridge fit's place where its CV error is smaller (R/lava.R);
+    ## the mean, the residual scale and everything fitted to the residuals after this are then the LAVA fit's.
+    if (isTRUE(wm$lava) && wm$type == "haven") {
+      lv <- .lava_continuous(Dd, y, rg, task_seed(base, "wm_ridge"), wm$ridge_rep, wm$ridge_folds)
+      if (isTRUE(lv$active)) { rg$beta0 <- lv$beta0; rg$beta <- lv$beta; rg$sigma_ridge <- rg$sigma; rg$df_ridge <- rg$df; rg$sigma <- lv$sigma; rg$df <- lv$df }
+      out$lava <- lv[setdiff(names(lv), c("beta0", "beta"))]
+    }
     if (!is.null(ex)) {
       p <- ncol(X); b <- as.numeric(rg$beta); ex$gamma <- b[-seq_len(p)]
       if (length(ex$gamma)) rg$beta <- if (is.matrix(rg$beta)) rg$beta[seq_len(p), , drop = FALSE] else b[seq_len(p)]
@@ -241,7 +272,7 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
   y1 <- as.integer(U < stats::plogis(st$a1 + xbs)); fid <- .wm_sfold(y1, task_seed(st$base, "wm_cal_folds", r))
   if (is.null(fid)) return(rep(NA_real_, length(s_values)))
   a <- if (identical(s_values, out$wm$s_grid)) st$a_grid else vapply(s_values, st$a_of, 0)
-  .ridge_cal_brier(if (isTRUE(st$ex$fit)) cbind(Xs, Zs) else Xs, U, xbs, a, s_values, as.integer(fid), st$lam)
+  .ridge_cal_brier(if (isTRUE(st$ex$fit)) cbind(Xs, Zs) else Xs, U, xbs, a, s_values, as.integer(fid), st$lam, 3L, if (is.null(st$ex$lava)) 0 else st$ex$lava)
 }
 ## B_M on the grid from the Rc x grid matrix G, and the root.
 .wm_cal_root <- function(st, out, G) {
@@ -271,6 +302,8 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
     out$expand_binary <- .wm_binary_update(out$theta, st$X, st$y)
     ## refit = TRUE: with a term chosen, the ridge fit and the calibration are done again with the term in the index
     if (isTRUE(out$wm$refit)) out <- .wm_binary_joint(out, st, map)
+    ## lava = TRUE: on the columns now settled, the LAVA fit takes the ridge fit's place where its CV Brier score is smaller
+    if (isTRUE(out$wm$lava)) out <- .wm_binary_lava(out, st, map)
   }
   out
 }

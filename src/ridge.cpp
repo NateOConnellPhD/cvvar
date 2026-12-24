@@ -12,6 +12,7 @@
 
 #include "no_fma.h"
 #include "linalg.h"
+#include "lava_core.h"
 // [[Rcpp::depends(RcppArmadillo, RcppEigen)]]
 
 namespace {
@@ -284,7 +285,7 @@ arma::mat ridge_logit_cv_path(const arma::mat& X, const arma::vec& y, const arma
 // observations, or a training set fewer than 2 of a class, or a fold's fit fails.
 // [[Rcpp::export(.ridge_cal_brier)]]
 Rcpp::NumericVector ridge_cal_brier(const arma::mat& X, const arma::vec& U, const arma::vec& xb, const arma::vec& a,
-                                    const arma::vec& s, const arma::ivec& foldid, double lambda, int min_count = 3) {
+                                    const arma::vec& s, const arma::ivec& foldid, double lambda, int min_count = 3, double lava_u = 0.0) {
   const arma::uword n = U.n_elem, J = s.n_elem; Rcpp::NumericVector out(J, NA_REAL);
   int K = foldid.max();
   std::vector<arma::uvec> te(K), tr(K); std::vector<Std> st(K); std::vector<arma::mat> Z(K), Zte(K), G(K);
@@ -292,11 +293,14 @@ Rcpp::NumericVector ridge_cal_brier(const arma::mat& X, const arma::vec& U, cons
     te[k - 1] = arma::find(foldid == k); tr[k - 1] = arma::find(foldid != k);
     st[k - 1] = standardize_info(X.rows(tr[k - 1]), true);
     Z[k - 1] = apply_std(X.rows(tr[k - 1]), st[k - 1]).t(); Zte[k - 1] = apply_std(X.rows(te[k - 1]), st[k - 1]);
-    G[k - 1] = gram_if_wide(Z[k - 1]);
+    if (!(lava_u > 0.0)) G[k - 1] = gram_if_wide(Z[k - 1]);
   }
   // warm starts: each fold's fit starts from its solution at the previous slope factor (the outcomes share their
   // uniforms across slope factors, so the solutions are close). A fold whose training outcomes are those of its last
   // fit keeps that fit (Newton's method would stop at its first step, below tolerance) and its held-out predictions.
+  // lava_u > 0 (wm_haven(lava = TRUE)): the score is the LAVA fit's at the working model's own penalties, the ridge
+  // penalty `lambda` and the threshold `lava_u` on the standardized slopes (lambda_sparse = lambda * lava_u), as the ridge
+  // score is the ridge fit's at the working model's penalty. Each fit starts from the fold's fit at the previous slope factor.
   std::vector<arma::vec> warm(K), ylast(K), etalast(K);
   for (arma::uword j = 0; j < J; ++j) {
     if (!std::isfinite(a[j])) continue;
@@ -311,7 +315,8 @@ Rcpp::NumericVector ridge_cal_brier(const arma::mat& X, const arma::vec& U, cons
       if (!(warm[k].n_elem == q + 1 && arma::approx_equal(ytr, ylast[k], "absdiff", 0.0))) {
         arma::vec theta;
         if (warm[k].n_elem == q + 1) theta = warm[k]; else { theta.zeros(q + 1); double yb = arma::mean(ytr); theta[0] = std::log(yb / (1 - yb)); }
-        if (!newton_logit_t(Z[k], ytr, lambda, theta, 100, 1e-8, gram_ptr(G[k]))) { ok = false; break; }
+        if (lava_u > 0.0) { if (!lava::lbfgs(Z[k], ytr, lambda, lava_u, true, theta, nullptr, nullptr, 5000, 1e-6)) { ok = false; break; } }
+        else if (!newton_logit_t(Z[k], ytr, lambda, theta, 100, 1e-8, gram_ptr(G[k]))) { ok = false; break; }
         warm[k] = theta; ylast[k] = ytr; etalast[k] = theta[0] + la::mv(Zte[k], arma::vec(theta.tail(q)));
       }
       const arma::vec& eta = etalast[k];
@@ -363,4 +368,198 @@ Rcpp::List ridge_ls_cv(const arma::mat& X, const arma::vec& y, const arma::imat&
   arma::vec beta(p, arma::fill::zeros); beta.elem(sa.keep) = b;
   return Rcpp::List::create(Rcpp::Named("ok") = true, Rcpp::Named("beta0") = b0, Rcpp::Named("beta") = beta, Rcpp::Named("sigma") = sig,
                             Rcpp::Named("lambda") = lj, Rcpp::Named("df") = dfj, Rcpp::Named("j") = int(j) + 1, Rcpp::Named("cv_mse") = cvm[j]);
+}
+
+// ---- LAVA (lava_core.h; R/lava.R) ----------------------------------------------------------------------------------
+// The minimizer of mean loss + r sum h_u(t_j) from the start theta, on the training design transposed.
+// [[Rcpp::export(.lava_solve)]]
+Rcpp::List lava_solve(const arma::mat& Zt, const arma::vec& y, double r, double u, const arma::vec& theta, bool binary, bool newton = true) {
+  arma::vec th = theta; double gmax = NA_REAL; int iter = 0;
+  const bool ok = newton ? lava::ssn(Zt, nullptr, y, r, u, binary, th, &gmax, &iter) : lava::lbfgs(Zt, y, r, u, binary, th, &gmax, &iter);
+  return Rcpp::List::create(Rcpp::Named("theta") = th, Rcpp::Named("ok") = ok, Rcpp::Named("gmax") = gmax, Rcpp::Named("iter") = iter);
+}
+
+// Binary outcome: mean squared error (y - p)^2 over all observations of K-fold CV for the LAVA fits at the fractions
+// `fr` of each training set's ridge endpoint (penalty `lambda`), for each repetition. foldid: n x nrep. A fraction of
+// 1 or more is the ridge fit, as in .ridge_logit_cv_path() at that penalty. Rows are repetitions; a repetition in which
+// some training set has fewer than 2 of either class is NA.
+// The fractions are fitted in the order given, each from the fit at the one before. With patience > 0 the first usable
+// repetition stops once its error has not gone below its smallest value for `patience` fractions in a row, and the
+// other repetitions fit the same fractions; the fractions after that are not fitted (NA). Far down the path most slopes
+// are in the sparse part, the fits are close to interpolating and take most of the time, and their error is far above.
+// absolute: `fr` holds thresholds u on the standardized slopes instead (lambda_sparse = lambda * u), the same on every
+// training set, as in .ridge_cal_brier() with lava_u; no ridge fit is made.
+// [[Rcpp::export(.lava_logit_cv)]]
+arma::mat lava_logit_cv(const arma::mat& X, const arma::vec& y, double lambda, const arma::imat& foldid, const arma::vec& fr, int patience = 0, bool absolute = false) {
+  const arma::uword n = y.n_elem, F = fr.n_elem, nrep = foldid.n_cols; arma::uword Fmax = F; bool ref_done = false;
+  arma::mat out(nrep, F, arma::fill::value(arma::datum::nan));
+  struct FS { arma::mat Zt, Zte; arma::vec ytr, yte, ridge, tl; };
+  for (arma::uword r = 0; r < nrep; ++r) {
+    int K = foldid.col(r).max(); bool ok = true; std::vector<FS> fs;
+    for (int k = 1; k <= K && ok; ++k) {
+      arma::uvec te = arma::find(foldid.col(r) == k), tr = arma::find(foldid.col(r) != k);
+      if (te.n_elem == 0) continue;
+      FS s; arma::mat Xtr = X.rows(tr), Xte = X.rows(te); s.ytr = y.elem(tr); s.yte = y.elem(te);
+      if (min_class(s.ytr) < 2) { ok = false; break; }
+      Std st = standardize_info(Xtr, true); s.Zt = apply_std(Xtr, st).t(); s.Zte = apply_std(Xte, st);
+      const arma::uword q = s.Zt.n_rows; s.ridge.zeros(q + 1); double yb = arma::mean(s.ytr); s.ridge[0] = std::log(yb / (1 - yb));
+      if (absolute) s.tl = s.ridge;
+      else { const arma::mat Kg = gram_if_wide(s.Zt); newton_logit_t(s.Zt, s.ytr, lambda, s.ridge, 100, 1e-8, gram_ptr(Kg)); }
+      fs.push_back(std::move(s));
+    }
+    if (!ok) continue;
+    double best = arma::datum::inf; int worse = 0;
+    for (arma::uword f = 0; f < Fmax; ++f) {
+      double sf = 0.0; bool okf = true;
+      for (auto& s : fs) {
+        if (!(absolute ? lava::lbfgs(s.Zt, s.ytr, lambda, fr[f], true, s.tl, nullptr, nullptr, 5000, 1e-6) : lava::refine(s.Zt, s.ytr, lambda, fr[f], s.ridge, s.tl, true))) { okf = false; continue; }
+        const arma::uword q = s.Zt.n_rows; arma::vec eta = s.tl[0] + la::mv(s.Zte, arma::vec(s.tl.tail(q)));
+        for (arma::uword i = 0; i < s.yte.n_elem; ++i) { double e = s.yte[i] - expit(eta[i]); sf += e * e; }
+      }
+      out(r, f) = okf ? sf / double(n) : arma::datum::nan;
+      if (!ref_done && patience > 0) { if (okf && sf < best) { best = sf; worse = 0; } else if (++worse >= patience) { Fmax = f + 1; break; } }
+    }
+    ref_done = true;
+  }
+  return out;
+}
+
+// Binary outcome: the LAVA fit to all rows at the fraction `frac` of the ridge endpoint (penalty `lambda`), in the
+// covariates' own units, with the ridge fit, the largest standardized ridge slope, the threshold u and the columns
+// whose standardized slope is beyond it (the sparse part).
+// [[Rcpp::export(.lava_logit_fit)]]
+Rcpp::List lava_logit_fit(const arma::mat& X, const arma::vec& y, double lambda, double frac) {
+  const arma::uword p = X.n_cols; Std s = standardize_info(X, true); arma::mat Zt = apply_std(X, s).t(); const arma::uword q = Zt.n_rows;
+  arma::vec theta(q + 1, arma::fill::zeros); double yb = arma::mean(y); theta[0] = std::log(yb / (1 - yb));
+  const arma::mat Kg = gram_if_wide(Zt); bool ok = newton_logit_t(Zt, y, lambda, theta, 100, 1e-8, gram_ptr(Kg));
+  double tmax = 0.0; for (arma::uword j = 0; j < q; ++j) tmax = std::max(tmax, std::fabs(theta[j + 1]));
+  arma::vec tl; double gmax = 0.0; ok = lava::refine(Zt, y, lambda, frac, theta, tl, true, &gmax, gram_ptr(Kg)) && ok;
+  const double u = frac < 1.0 ? frac * tmax : arma::datum::inf; std::vector<int> sp;
+  for (arma::uword j = 0; j < q; ++j) if (std::fabs(tl[j + 1]) > u * (1.0 + 1e-9)) sp.push_back(int(s.keep[j]) + 1);
+  return Rcpp::List::create(Rcpp::Named("theta") = to_original(tl, s, p), Rcpp::Named("ridge") = to_original(theta, s, p), Rcpp::Named("tmax") = tmax,
+                            Rcpp::Named("u") = u, Rcpp::Named("sparse") = Rcpp::wrap(sp), Rcpp::Named("gmax") = gmax, Rcpp::Named("ok") = ok);
+}
+
+// Continuous outcome. On a training set standardized as .ridge_ls_cv() does (sd with n - 1), with thin SVD Z = U D V',
+// ridge at the native penalty lam is (Z'Z + lam I)^-1 Z'y, i.e. r = lam / m in the mean-loss form. Minimized over the
+// dense part the LAVA objective is a lasso in the sparse part a on a problem with one row per singular value:
+//     (1/2m) || c - M a ||^2 + lambda sum|a|,   c = sqrt(w) * U'y,  M = diag(sqrt(w) d) V',  w = lam / (d^2 + lam),
+// solved by coordinate descent, each fraction from the one before. The total slope is a + the ridge fit to y - Z a.
+struct LavaLs {
+  arma::mat V, M; arma::vec d, w, uy, c, cn, tR; double m = 0.0, lam = 0.0, tmax = 0.0;
+  // A: columns kept; yc: the centered outcome
+  bool setup(const arma::mat& A, const arma::vec& yc, double lam_) {
+    arma::mat U1, V1; arma::vec d1; if (A.n_cols == 0 || !la::svd_thin(A, U1, d1, V1)) return false;
+    arma::uvec kd = arma::find(d1 > 1e-10 * d1.max()); d = d1.elem(kd); V = V1.cols(kd); const arma::mat U = U1.cols(kd);
+    m = double(A.n_rows); lam = lam_; uy = la::tmv(U, yc); w = lam / (d % d + lam);
+    tR = la::mv(V, arma::vec(uy % d / (d % d + lam))); tmax = tR.n_elem ? arma::abs(tR).max() : 0.0;
+    c = arma::sqrt(w) % uy; M = V.t(); M.each_col() %= arma::sqrt(w) % d;          // q x p
+    cn.set_size(M.n_cols); for (arma::uword j = 0; j < M.n_cols; ++j) cn[j] = arma::dot(M.col(j), M.col(j)) / m;
+    return true;
+  }
+  // the lasso at penalty lambda from a (updated), residual res = c - M a (updated); cycles over the active set between full sweeps
+  void cd(double lambda, arma::vec& a, arma::vec& res, int maxit = 100000, double tol = 1e-13) const {
+    const arma::uword p = M.n_cols; std::vector<arma::uword> act; const double scale = std::max(arma::dot(c, c) / m, 1e-300);
+    auto sweep = [&](const std::vector<arma::uword>& idx, bool all) {
+      double dmax = 0.0;
+      for (arma::uword ii = 0; ii < (all ? p : idx.size()); ++ii) {
+        const arma::uword j = all ? ii : idx[ii]; if (!(cn[j] > 0.0)) continue;
+        const double* mj = M.colptr(j); double g = 0.0; for (arma::uword k = 0; k < M.n_rows; ++k) g += mj[k] * res[k];
+        const double z = g / m + cn[j] * a[j], an = (z > lambda ? z - lambda : (z < -lambda ? z + lambda : 0.0)) / cn[j], del = an - a[j];
+        if (del != 0.0) { for (arma::uword k = 0; k < M.n_rows; ++k) res[k] -= mj[k] * del; a[j] = an; dmax = std::max(dmax, cn[j] * del * del); }
+      }
+      return dmax;
+    };
+    for (int it = 0; it < maxit; ++it) {
+      const double dm = sweep(act, true);                                       // a full sweep: the active set is found again
+      act.clear(); for (arma::uword j = 0; j < p; ++j) if (a[j] != 0.0) act.push_back(j);
+      if (dm <= tol * scale) break;
+      for (int in = 0; in < 10; ++in) if (sweep(act, false) <= tol * scale) break;
+      if (polish(lambda, act, a, res)) break;
+    }
+  }
+  // With the active set and its signs right the solution is exact: a_A = (M_A'M_A / m)^-1 (M_A'c / m - lambda sign_A).
+  // Taken only if no sign changes and no other coordinate is beyond its bound; otherwise the sweeps go on.
+  bool polish(double lambda, const std::vector<arma::uword>& act, arma::vec& a, arma::vec& res) const {
+    const arma::uword k = act.size(), p = M.n_cols; arma::vec rn = c, x;
+    if (k) {
+      if (k > M.n_rows) return false;
+      arma::mat MA(M.n_rows, k); arma::vec sg(k); for (arma::uword i = 0; i < k; ++i) { MA.col(i) = M.col(act[i]); sg[i] = a[act[i]] > 0.0 ? 1.0 : -1.0; }
+      arma::mat G = la::gram_t(MA); G /= m; arma::vec rhs = la::tmv(MA, c) / m - lambda * sg;
+      Eigen::LLT<Eigen::MatrixXd> llt(la::cm(G)); if (llt.info() != Eigen::Success) return false;
+      x.set_size(k); la::wv(x) = llt.solve(la::cv(rhs)); if (!x.is_finite()) return false;
+      for (arma::uword i = 0; i < k; ++i) if (!(x[i] * sg[i] > 0.0)) return false;
+      rn -= la::mv(MA, x);
+    }
+    const arma::vec gr = la::tmv(M, rn) / m; std::vector<char> on(p, 0); for (arma::uword i = 0; i < k; ++i) on[act[i]] = 1;
+    for (arma::uword j = 0; j < p; ++j) if (!on[j] && std::fabs(gr[j]) > lambda * (1.0 + 1e-10)) return false;
+    a.zeros(); for (arma::uword i = 0; i < k; ++i) a[act[i]] = x[i]; res = rn; return true;
+  }
+  // the total standardized slopes for sparse part a with residual res = c - M a
+  arma::vec total(const arma::vec& a, const arma::vec& res) const {
+    const arma::vec va = (c - res) / (arma::sqrt(w) % d);                      // V'a
+    return a + la::mv(V, arma::vec((uy - d % va) % d / (d % d + lam)));
+  }
+};
+
+// CV squared error at every fraction of `fr` (nrep x length(fr), each row a repetition's SSE / n), with the folds and
+// the per-training-set standardization of .ridge_ls_cv(). A fraction of 1 or more is the ridge fit. The fractions are
+// fitted in the order given and, with patience > 0, stopped as in .lava_logit_cv() (NA after the stop).
+// [[Rcpp::export(.lava_ls_cv)]]
+arma::mat lava_ls_cv(const arma::mat& X, const arma::vec& y, const arma::imat& foldid, double lam, const arma::vec& fr, int patience = 0) {
+  const arma::uword n = y.n_elem, nrep = foldid.n_cols, F = fr.n_elem; Std sa = standardize_info(X, false); arma::uword Fmax = F; bool ref_done = false;
+  arma::mat out(nrep, F, arma::fill::value(arma::datum::nan));
+  struct FS { LavaLs L; arma::mat B; arma::vec yte, a, res; double yb; };
+  for (arma::uword r = 0; r < nrep; ++r) {
+    int K = foldid.col(r).max(); std::vector<FS> fs;
+    for (int k = 1; k <= K; ++k) {
+      arma::uvec te = arma::find(foldid.col(r) == k), tr = arma::find(foldid.col(r) != k);
+      if (te.n_elem == 0) continue;
+      arma::mat Xtr = X.rows(tr), Xte = X.rows(te);
+      FS s; arma::mat A = Xtr.cols(sa.keep); s.B = Xte.cols(sa.keep); arma::rowvec mu = arma::mean(A, 0), sd = arma::stddev(A, 0, 0);
+      for (arma::uword j = 0; j < sd.n_elem; ++j) if (!(sd[j] > 0) || !std::isfinite(sd[j])) sd[j] = 1.0;
+      A.each_row() -= mu; A.each_row() /= sd; s.B.each_row() -= mu; s.B.each_row() /= sd;
+      s.yb = arma::mean(y.elem(tr)); s.yte = y.elem(te);
+      if (!s.L.setup(A, arma::vec(y.elem(tr) - s.yb), lam)) continue;
+      s.a.zeros(A.n_cols); s.res = s.L.c; fs.push_back(std::move(s));
+    }
+    double best = arma::datum::inf; int worse = 0;
+    for (arma::uword f = 0; f < Fmax; ++f) {
+      double sf = 0.0;
+      for (auto& s : fs) {
+        arma::vec t = s.L.tR;
+        if (fr[f] < 1.0 && s.L.tmax > 0.0) { s.L.cd(fr[f] * (lam / s.L.m) * s.L.tmax, s.a, s.res); t = s.L.total(s.a, s.res); }
+        sf += arma::accu(arma::square(s.yte - s.yb - la::mv(s.B, t)));
+      }
+      out(r, f) = sf / double(n);
+      if (!ref_done && patience > 0) { if (sf < best) { best = sf; worse = 0; } else if (++worse >= patience) { Fmax = f + 1; break; } }
+    }
+    ref_done = true;
+  }
+  return out;
+}
+
+// The LAVA fit to all rows at the fraction `frac`: coefficients in the covariates' own units, the residual sum of
+// squares, the degrees of freedom of the fit at a fixed penalty (the ridge's sum d^2 / (d^2 + lam), plus the trace of P
+// on the span of the sparse part's columns of P^(1/2) Z; the intercept not counted), and the sparse part's columns.
+// [[Rcpp::export(.lava_ls_fit)]]
+Rcpp::List lava_ls_fit(const arma::mat& X, const arma::vec& y, double lam, double frac) {
+  const arma::uword n = y.n_elem, p = X.n_cols; Std sa = standardize_info(X, false); arma::mat Z = apply_std(X, sa);
+  const double yb = arma::mean(y); LavaLs L; if (!L.setup(Z, arma::vec(y - yb), lam)) return Rcpp::List::create(Rcpp::Named("ok") = false);
+  arma::vec a(Z.n_cols, arma::fill::zeros), res = L.c, t = L.tR; double df = arma::accu((L.d % L.d) / (L.d % L.d + lam));
+  const double lambda = frac * (lam / L.m) * L.tmax; std::vector<int> sp;
+  if (frac < 1.0 && L.tmax > 0.0) {
+    L.cd(lambda, a, res); t = L.total(a, res);
+    arma::uvec S = arma::find(a != 0.0); for (arma::uword i = 0; i < S.n_elem; ++i) sp.push_back(int(sa.keep[S[i]]) + 1);
+    if (S.n_elem) {                                         // M_S = sqrt(w) d V_S' spans what P^(1/2) Z_S spans, in the basis U; there P = diag(w)
+      arma::mat Q, Rm, Ms = L.M.cols(S); arma::mat Us, Vs; arma::vec ds;
+      if (la::svd_thin(Ms, Us, ds, Vs)) { arma::uvec kk = arma::find(ds > 1e-10 * ds.max()); Q = Us.cols(kk); for (arma::uword j = 0; j < Q.n_cols; ++j) df += arma::dot(Q.col(j) % L.w, Q.col(j)); }
+    }
+  }
+  arma::vec b = t / sa.sd.t(); const double b0 = yb - arma::dot(sa.mu.t(), b);
+  arma::vec e = y - b0 - la::mv(arma::mat(X.cols(sa.keep)), b); const double rss = arma::accu(arma::square(e));
+  arma::vec beta(p, arma::fill::zeros); beta.elem(sa.keep) = b;
+  return Rcpp::List::create(Rcpp::Named("ok") = true, Rcpp::Named("beta0") = b0, Rcpp::Named("beta") = beta, Rcpp::Named("rss") = rss, Rcpp::Named("df") = df,
+                            Rcpp::Named("sigma") = std::sqrt(rss / std::max(double(n) - 1.0 - df, 1.0)), Rcpp::Named("tmax") = L.tmax, Rcpp::Named("lambda") = lambda,
+                            Rcpp::Named("sparse") = Rcpp::wrap(sp));
 }

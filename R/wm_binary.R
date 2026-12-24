@@ -170,18 +170,25 @@ haven_binary_eta <- function(fit, Xnew, eta_native) {
 
 ## One step: the ridge fit to the covariates and the columns Z of the terms, and the calibration of its whole index.
 ## NULL when no usable fit. Otherwise the fit, the calibration, the intercept and slope factor, and the index's parts.
-.wm_binary_joint_step <- function(out, st, defs, Z, map) {
+.wm_binary_joint_step <- function(out, st, defs, Z, map, rg = NULL, lava = FALSE) {
   X <- st$X; y <- st$y; p <- ncol(X); m <- ncol(Z); wm <- out$wm; Rc <- wm$Rc; ybar <- mean(y)
   BM <- function(v) if (sum(is.finite(v)) < Rc / 2) NA_real_ else mean(v, na.rm = TRUE)
-  rg <- .ridge_binary(cbind(X, Z), y, wm$ridge_rep, wm$ridge_folds, task_seed(st$base, "wm_ridge"))
+  if (is.null(rg)) rg <- .ridge_binary(cbind(X, Z), y, wm$ridge_rep, wm$ridge_folds, task_seed(st$base, "wm_ridge"))
   if (!isTRUE(rg$ok) || !all(is.finite(rg$theta))) return(NULL)
-  th <- as.numeric(rg$theta); b <- th[1L + seq_len(p)]; cz <- th[p + 1L + seq_len(m)]; f <- drop(X %*% b) + drop(Z %*% cz)
+  th <- as.numeric(rg$theta); lv <- NULL; frac <- 1
+  if (lava) {                                         # the LAVA fit on these columns, at this ridge fit's penalty (R/lava.R)
+    lv <- .lava_binary(cbind(X, Z), y, rg, task_seed(st$base, "wm_ridge"), wm$ridge_rep, wm$ridge_folds)
+    if (!isTRUE(lv$active)) return(list(lava = lv))    # the ridge endpoint: nothing to do
+    th <- lv$theta; frac <- lv$fraction
+  }
+  b <- th[1L + seq_len(p)]; cz <- th[p + 1L + seq_len(m)]; f <- drop(X %*% b) + drop(Z %*% cz)
   a_of <- function(t) { v <- t * f; mm <- mean(v); v <- v - mm; q <- stats::qlogis(ybar)
     tryCatch(stats::uniroot(function(a) mean(stats::plogis(a + v)) - ybar, c(q - max(v) - 1, q - min(v) + 1), tol = 1e-12)$root - mm, error = function(e) NA_real_) }
   terms <- function(t) lapply(seq_len(m), function(k) c(defs[[k]], list(a = 0, b = t * cz[k])))
   ## the target: the CV Brier score of the expanded model on the data (the folds the first calibration used, this fit's penalty)
   lam <- rg$lambda; fo <- .wm_sfold(y, task_seed(st$base, "wm_obs_cv"))
-  B_obs <- if (is.null(fo) || !(is.finite(lam) && lam > 0)) NA_real_ else .wm_cvb(cbind(X, Z), y, fo, lam)
+  B_obs <- if (is.null(fo) || !(is.finite(lam) && lam > 0)) NA_real_ else if (frac < 1) .lava_logit_cv(cbind(X, Z), as.numeric(y), lam, matrix(as.integer(fo), length(y)), lv$u, 0L, TRUE)[1, 1]
+           else .wm_cvb(cbind(X, Z), y, fo, lam)
   cal <- list(s = 1, flag = "", B_obs = B_obs, B_M_s = NA_real_, grid = stats::setNames(rep(NA_real_, length(wm$s_grid)), wm$s_grid),
               sign_changes = NA_integer_, monotone = NA, sd_before = stats::sd(f), sd_after = stats::sd(f), lambda = lam)
   if (max(f) == min(f)) cal$flag <- "constant_index"
@@ -189,7 +196,7 @@ haven_binary_eta <- function(fit, Xnew, eta_native) {
   else if (!is.finite(B_obs)) cal$flag <- "observed_cv_failed"
   else {
     stj <- list(ok = TRUE, cal = cal, b = b, lam = lam, n = st$n, base = st$base, a_of = a_of, a1 = a_of(1), a_grid = vapply(wm$s_grid, a_of, 0),
-                need_hat = FALSE, ex = list(terms = terms(1), fit = TRUE))
+                need_hat = FALSE, ex = c(list(terms = terms(1), fit = TRUE), if (frac < 1) list(lava = lv$u)))
     if (!is.finite(stj$a1)) cal$flag <- "intercept_failed"
     else {
       G <- do.call(rbind, map(seq_len(Rc), .cal_task, st = stj, out = out, s_values = wm$s_grid))
@@ -201,7 +208,7 @@ haven_binary_eta <- function(fit, Xnew, eta_native) {
   t <- cal$s; a_t <- a_of(t)
   if (!is.finite(a_t)) { t <- 1; cal$s <- 1; a_t <- a_of(1); cal$flag <- trimws(paste(cal$flag, "intercept_failed")); if (!is.finite(a_t)) a_t <- th[1] }
   cal$a <- a_t; cal$sd_after <- t * cal$sd_before
-  list(rg = rg, cal = cal, crossings = crossings, theta = c(a_t, t * b), terms = terms(t), eta = a_t + t * f)
+  list(rg = rg, cal = cal, crossings = crossings, theta = c(a_t, t * b), terms = terms(t), eta = a_t + t * f, lava = lv)
 }
 
 ## out: the working model after the first calibration and the first search; st: the first calibration's state.
@@ -240,5 +247,29 @@ haven_binary_eta <- function(fit, Xnew, eta_native) {
   cal <- state$cal; cal$joint <- rec
   exj <- c(ex[c("active", "reason", "D", "p", "gain")], state$terms[[1]], list(terms = state$terms))   # the first term's fields, as with one term, and all of them
   out$theta <- state$theta; out$expand_binary <- exj; out$calibration <- cal; out$ridge_joint <- state$rg
+  out
+}
+
+## wm_haven(lava = TRUE), binary outcome. The columns of the working model are settled by now (the covariates and the
+## terms the search chose) and the ridge fit on them is calibrated. The LAVA fit on the same columns, at that ridge fit's
+## penalty, takes its place where its CV Brier score is smaller (R/lava.R); the slope of its whole index is then
+## calibrated by the same procedure with the LAVA fit in the ridge fit's place: the CV Brier score that is matched is
+## the one of the LAVA fit at the working model's own two penalties (the ridge penalty and the sparse part's penalty of
+## the fit to all rows, as the ridge score is at the ridge fit's penalty), on the data and on the calibration datasets. Where the fraction is 1
+## the model stands exactly as it is. out$lava records the fraction, the sparse part's columns and the CV scores.
+.wm_binary_lava <- function(out, st, map = lapply) {
+  X <- st$X; ex <- out$expand_binary; tm <- if (isTRUE(ex$active) && length(ex$terms)) ex$terms else list()
+  defs <- lapply(tm, function(t) t[c("pair", "mu", "sd", "center", "scale")])
+  Z <- if (length(defs)) do.call(cbind, lapply(defs, function(d) .wm_binary_feature(d, X))) else matrix(0, nrow(X), 0L)
+  rg <- if (length(defs)) out$ridge_joint else out$ridge
+  s <- if (isTRUE(rg$ok)) .wm_binary_joint_step(out, st, defs, Z, map, rg = rg, lava = TRUE) else NULL
+  lv <- if (is.null(s)) list(active = FALSE, fraction = 1, j = 0L, status = "ridge not usable") else s$lava
+  rec <- lv[setdiff(names(lv), "theta")]
+  if (!isTRUE(lv$active)) { out$lava <- rec; return(out) }
+  cal <- s$cal; cal$joint <- out$calibration$joint
+  cal$ridge <- out$calibration[intersect(c("s", "flag", "a", "B_obs", "B_M_s", "grid", "sd_before", "sd_after", "lambda"), names(out$calibration))]
+  rec$crossings <- s$crossings
+  out$theta <- s$theta; out$calibration <- cal; out$lava <- rec
+  if (length(defs)) out$expand_binary <- c(ex[intersect(c("active", "reason", "D", "p", "gain"), names(ex))], s$terms[[1]], list(terms = s$terms))
   out
 }

@@ -519,8 +519,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // ridge_cal_brier
-Rcpp::NumericVector ridge_cal_brier(const arma::mat& X, const arma::vec& U, const arma::vec& xb, const arma::vec& a, const arma::vec& s, const arma::ivec& foldid, double lambda, int min_count);
-RcppExport SEXP _cvvar_ridge_cal_brier(SEXP XSEXP, SEXP USEXP, SEXP xbSEXP, SEXP aSEXP, SEXP sSEXP, SEXP foldidSEXP, SEXP lambdaSEXP, SEXP min_countSEXP) {
+Rcpp::NumericVector ridge_cal_brier(const arma::mat& X, const arma::vec& U, const arma::vec& xb, const arma::vec& a, const arma::vec& s, const arma::ivec& foldid, double lambda, int min_count, double lava_u);
+RcppExport SEXP _cvvar_ridge_cal_brier(SEXP XSEXP, SEXP USEXP, SEXP xbSEXP, SEXP aSEXP, SEXP sSEXP, SEXP foldidSEXP, SEXP lambdaSEXP, SEXP min_countSEXP, SEXP lava_uSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -532,7 +532,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const arma::ivec& >::type foldid(foldidSEXP);
     Rcpp::traits::input_parameter< double >::type lambda(lambdaSEXP);
     Rcpp::traits::input_parameter< int >::type min_count(min_countSEXP);
-    rcpp_result_gen = Rcpp::wrap(ridge_cal_brier(X, U, xb, a, s, foldid, lambda, min_count));
+    Rcpp::traits::input_parameter< double >::type lava_u(lava_uSEXP);
+    rcpp_result_gen = Rcpp::wrap(ridge_cal_brier(X, U, xb, a, s, foldid, lambda, min_count, lava_u));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -547,6 +548,84 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const arma::imat& >::type foldid(foldidSEXP);
     Rcpp::traits::input_parameter< int >::type nlam(nlamSEXP);
     rcpp_result_gen = Rcpp::wrap(ridge_ls_cv(X, y, foldid, nlam));
+    return rcpp_result_gen;
+END_RCPP
+}
+// lava_solve
+Rcpp::List lava_solve(const arma::mat& Zt, const arma::vec& y, double r, double u, const arma::vec& theta, bool binary, bool newton);
+RcppExport SEXP _cvvar_lava_solve(SEXP ZtSEXP, SEXP ySEXP, SEXP rSEXP, SEXP uSEXP, SEXP thetaSEXP, SEXP binarySEXP, SEXP newtonSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type Zt(ZtSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< double >::type r(rSEXP);
+    Rcpp::traits::input_parameter< double >::type u(uSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< bool >::type binary(binarySEXP);
+    Rcpp::traits::input_parameter< bool >::type newton(newtonSEXP);
+    rcpp_result_gen = Rcpp::wrap(lava_solve(Zt, y, r, u, theta, binary, newton));
+    return rcpp_result_gen;
+END_RCPP
+}
+// lava_logit_cv
+arma::mat lava_logit_cv(const arma::mat& X, const arma::vec& y, double lambda, const arma::imat& foldid, const arma::vec& fr, int patience, bool absolute);
+RcppExport SEXP _cvvar_lava_logit_cv(SEXP XSEXP, SEXP ySEXP, SEXP lambdaSEXP, SEXP foldidSEXP, SEXP frSEXP, SEXP patienceSEXP, SEXP absoluteSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< double >::type lambda(lambdaSEXP);
+    Rcpp::traits::input_parameter< const arma::imat& >::type foldid(foldidSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type fr(frSEXP);
+    Rcpp::traits::input_parameter< int >::type patience(patienceSEXP);
+    Rcpp::traits::input_parameter< bool >::type absolute(absoluteSEXP);
+    rcpp_result_gen = Rcpp::wrap(lava_logit_cv(X, y, lambda, foldid, fr, patience, absolute));
+    return rcpp_result_gen;
+END_RCPP
+}
+// lava_logit_fit
+Rcpp::List lava_logit_fit(const arma::mat& X, const arma::vec& y, double lambda, double frac);
+RcppExport SEXP _cvvar_lava_logit_fit(SEXP XSEXP, SEXP ySEXP, SEXP lambdaSEXP, SEXP fracSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< double >::type lambda(lambdaSEXP);
+    Rcpp::traits::input_parameter< double >::type frac(fracSEXP);
+    rcpp_result_gen = Rcpp::wrap(lava_logit_fit(X, y, lambda, frac));
+    return rcpp_result_gen;
+END_RCPP
+}
+// lava_ls_cv
+arma::mat lava_ls_cv(const arma::mat& X, const arma::vec& y, const arma::imat& foldid, double lam, const arma::vec& fr, int patience);
+RcppExport SEXP _cvvar_lava_ls_cv(SEXP XSEXP, SEXP ySEXP, SEXP foldidSEXP, SEXP lamSEXP, SEXP frSEXP, SEXP patienceSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const arma::imat& >::type foldid(foldidSEXP);
+    Rcpp::traits::input_parameter< double >::type lam(lamSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type fr(frSEXP);
+    Rcpp::traits::input_parameter< int >::type patience(patienceSEXP);
+    rcpp_result_gen = Rcpp::wrap(lava_ls_cv(X, y, foldid, lam, fr, patience));
+    return rcpp_result_gen;
+END_RCPP
+}
+// lava_ls_fit
+Rcpp::List lava_ls_fit(const arma::mat& X, const arma::vec& y, double lam, double frac);
+RcppExport SEXP _cvvar_lava_ls_fit(SEXP XSEXP, SEXP ySEXP, SEXP lamSEXP, SEXP fracSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< double >::type lam(lamSEXP);
+    Rcpp::traits::input_parameter< double >::type frac(fracSEXP);
+    rcpp_result_gen = Rcpp::wrap(lava_ls_fit(X, y, lam, frac));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1019,8 +1098,13 @@ static const R_CallMethodDef CallEntries[] = {
     {"_cvvar_ridge_logit_path", (DL_FUNC) &_cvvar_ridge_logit_path, 3},
     {"_cvvar_ridge_logit_glmnet_path", (DL_FUNC) &_cvvar_ridge_logit_glmnet_path, 6},
     {"_cvvar_ridge_logit_cv_path", (DL_FUNC) &_cvvar_ridge_logit_cv_path, 4},
-    {"_cvvar_ridge_cal_brier", (DL_FUNC) &_cvvar_ridge_cal_brier, 8},
+    {"_cvvar_ridge_cal_brier", (DL_FUNC) &_cvvar_ridge_cal_brier, 9},
     {"_cvvar_ridge_ls_cv", (DL_FUNC) &_cvvar_ridge_ls_cv, 4},
+    {"_cvvar_lava_solve", (DL_FUNC) &_cvvar_lava_solve, 7},
+    {"_cvvar_lava_logit_cv", (DL_FUNC) &_cvvar_lava_logit_cv, 7},
+    {"_cvvar_lava_logit_fit", (DL_FUNC) &_cvvar_lava_logit_fit, 4},
+    {"_cvvar_lava_ls_cv", (DL_FUNC) &_cvvar_lava_ls_cv, 6},
+    {"_cvvar_lava_ls_fit", (DL_FUNC) &_cvvar_lava_ls_fit, 4},
     {"_cvvar_rpart_own_state_cpp", (DL_FUNC) &_cvvar_rpart_own_state_cpp, 0},
     {"_cvvar_rpart_fit_predict_cpp", (DL_FUNC) &_cvvar_rpart_fit_predict_cpp, 4},
     {"_cvvar_rpart_run_cpp", (DL_FUNC) &_cvvar_rpart_run_cpp, 5},
