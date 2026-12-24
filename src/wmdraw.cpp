@@ -162,9 +162,14 @@ template <class G> Rcpp::List wm_draw_g(const Rcpp::List& fw, int m, const Rcpp:
     if (fw.containsElementNamed("expand_binary") && !Rf_isNull(fw["expand_binary"])) {
       const Rcpp::List ex = fw["expand_binary"];
       if (ex.containsElementNamed("active") && Rcpp::as<bool>(ex["active"])) {
-        const Rcpp::IntegerVector pr2 = ex["pair"]; const Rcpp::NumericVector mu = ex["mu"], sd = ex["sd"];
-        const double ea = ex["a"], eb = ex["b"], ec = ex["center"], es = ex["scale"]; const int j1 = pr2[0] - 1, j2 = pr2[1] - 1;
-        for (int i = 0; i < m; ++i) eta[i] += ea + eb * (((X(i, j1) - mu[0]) / sd[0]) * ((X(i, j2) - mu[1]) / sd[1]) - ec) / es;
+        // one term (ex itself), or the terms of the refitted model (ex$terms, refit = TRUE)
+        const bool many = ex.containsElementNamed("terms") && !Rf_isNull(ex["terms"]);
+        const Rcpp::List tl = many ? Rcpp::List(ex["terms"]) : Rcpp::List::create(ex);
+        for (int k = 0; k < tl.size(); ++k) {
+          const Rcpp::List t = tl[k]; const Rcpp::IntegerVector pr2 = t["pair"]; const Rcpp::NumericVector mu = t["mu"], sd = t["sd"];
+          const double ea = t["a"], eb = t["b"], ec = t["center"], es = t["scale"]; const int j1 = pr2[0] - 1, j2 = pr2[1] - 1;
+          for (int i = 0; i < m; ++i) eta[i] += ea + eb * (((X(i, j1) - mu[0]) / sd[0]) * ((X(i, j2) - mu[1]) / sd[1]) - ec) / es;
+        }
       }
     }
     for (int i = 0; i < m; ++i) pr[i] = R::plogis(eta[i], 0.0, 1.0, 1, 0);

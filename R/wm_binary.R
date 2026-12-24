@@ -14,15 +14,19 @@
   fit$names <- NULL
   fit
 }
-## the term's part of the log odds at the rows of X (0 when nothing was added)
+## the term's part of the log odds at the rows of X (0 when nothing was added); with refit = TRUE the terms of ex$terms
 .wm_binary_extra <- function(ex, X) {
   if (is.null(ex) || !isTRUE(ex$active)) return(rep(0, nrow(X)))
+  if (!is.null(ex$terms)) return(Reduce(`+`, lapply(ex$terms, function(t) t$a + t$b * .wm_binary_feature(t, X)), numeric(nrow(X))))
   z1 <- (X[, ex$pair[1]] - ex$mu[1]) / ex$sd[1]; z2 <- (X[, ex$pair[2]] - ex$mu[2]) / ex$sd[2]
   ex$a + ex$b * (z1 * z2 - ex$center) / ex$scale
 }
 
 ## ---- the prototype's code (stats:: written out) --------------------------------------------------------------------
-haven_binary_fit <- function(X, y, eta, chunk = 512L) {
+## skip: pairs already in the model (a two-column matrix), left out of the candidates; D_pen: the number of candidates in
+## the rule's penalty when it is not the number tried here (the forward search keeps the first step's number). With
+## neither, this is the prototype's function.
+haven_binary_fit <- function(X, y, eta, chunk = 512L, skip = NULL, D_pen = NULL) {
     X <- as.matrix(X)
     if (is.factor(y)) {
         stopifnot(identical(levels(y),c("0","1")))
@@ -58,6 +62,10 @@ haven_binary_fit <- function(X, y, eta, chunk = 512L) {
         cbind(j=rep.int(j,length(k)),k=k)
     }
     pairs <- do.call(rbind,lapply(seq_len(p),pair))
+    if (!is.null(skip) && nrow(pairs)) {
+        key <- function(m) paste(pmin(m[,1],m[,2]),pmax(m[,1],m[,2]))
+        pairs <- pairs[!(key(pairs) %in% key(matrix(skip,ncol=2))),,drop=FALSE]
+    }
     if (nrow(pairs)==0) return(fit)
     for (lo in seq.int(1L,nrow(pairs),by=chunk)) {
         ij <- pairs[lo:min(nrow(pairs),lo+chunk-1L),,drop=FALSE]
@@ -113,7 +121,7 @@ haven_binary_fit <- function(X, y, eta, chunk = 512L) {
         }
     }
     if(fit$D==0) return(fit)
-    fit$gain <- unname(2*(best-LL0)-log(n)-2*log(fit$D))
+    fit$gain <- unname(2*(best-LL0)-log(n)-2*log(if (is.null(D_pen)) fit$D else D_pen))
     fit$active <- fit$gain>0
     fit$reason <- if(fit$active) "selected" else "penalty"
     if(fit$active) fit <- c(fit,win)
@@ -131,20 +139,24 @@ haven_binary_eta <- function(fit, Xnew, eta_native) {
     eta_native + fit$a + fit$b*(z[,1]*z[,2]-fit$center)/fit$scale
 }
 
-## ---- wm_haven(expand = TRUE, refit = TRUE): the fit and the calibration done again with the term ----------------------
+## ---- wm_haven(expand = TRUE, refit = TRUE): the search goes on, with the fit and the calibration done again at each term ---
 ##
-## When the search above chose a term Z, its offset fit is not used. Ridge logistic regression is fitted to the covariates
-## and Z together (the penalty chosen again, on the folds of the first fit), which gives the index f = X b + c Z. The
-## slope factor t of the whole index is then calibrated by the procedure that calibrated the covariates' slope factor
-## (.wm_cal_setup() to .wm_cal_finish()), with the expanded model in the place of the first one: outcomes are drawn with
-## log odds a(t) + t f, a(t) keeping the observed event rate on the observed rows, and t solves, on the same calibration
-## datasets, the CV Brier score of the ridge fit to the covariates and Z (at the new fit's penalty) on the synthetic
-## datasets equal to its value on the data. The working
-## model is then theta = (a(t), t b) with the term's coefficients a = 0 and b = t c, which is what src/wmdraw.cpp draws.
-## Nothing changes when no term was chosen. The calibration's record keeps, under `joint`, what happened: the search,
-## the first calibration, the offset fit's coefficients and that law's CV Brier score on the calibration datasets (of
-## the ridge fit to the covariates alone, the first calibration's statistic), the new ridge fit, and every crossing of
-## the new calibration curve.
+## The first term is the one the search above chose with the first calibrated fit as its baseline. Its offset fit is not
+## used. Then, as for a continuous outcome, the search goes forward until no candidate passes:
+##   1. ridge logistic regression is fitted to the covariates and every term chosen so far (the penalty chosen again, on
+##      the folds of the first fit), which gives the index f = X b + sum_m c_m Z_m;
+##   2. the slope factor t of the whole index is calibrated by the procedure that calibrated the covariates' slope factor
+##      (.wm_cal_setup() to .wm_cal_finish()), with the expanded model in the place of the first one: outcomes are drawn
+##      with log odds a(t) + t f, a(t) keeping the observed event rate on the observed rows, and t solves, on the same
+##      calibration datasets, the CV Brier score of the ridge fit to the covariates and the terms (at this fit's penalty)
+##      on the synthetic datasets equal to its value on the data;
+##   3. the search is run again with a(t) + t f as its baseline, over the candidates not yet chosen and with the first
+##      step's penalty, log n + 2 log D; a candidate that passes is the next term, and the steps repeat.
+## The working model is then theta = (a(t), t b) with the terms' coefficients a = 0 and b = t c_m (expand_binary$terms),
+## which is what src/wmdraw.cpp draws. Nothing changes when the first search chose nothing. The calibration's record
+## keeps, under `joint`, what happened: the first search and calibration, the offset fit's coefficients and that law's
+## CV Brier score on the calibration datasets (of the ridge fit to the covariates alone, the first calibration's
+## statistic), every step (its term, fit and calibration), and why the search stopped.
 
 ## the term at the rows of X, before its coefficients
 .wm_binary_feature <- function(ex, X) (((X[, ex$pair[1]] - ex$mu[1]) / ex$sd[1]) * ((X[, ex$pair[2]] - ex$mu[2]) / ex$sd[2]) - ex$center) / ex$scale
@@ -156,35 +168,20 @@ haven_binary_eta <- function(fit, Xnew, eta_native) {
   vapply(sc, function(k) { s1 <- s_grid[i1[k]]; s2 <- s_grid[i2[k]]; f1 <- f[i1[k]]; f2 <- f[i2[k]]; if (f1 == f2) (s1 + s2) / 2 else s1 - f1 * (s2 - s1) / (f2 - f1) }, 0)
 }
 
-## out: the working model after the first calibration and the search; st: the first calibration's state.
-.wm_binary_joint <- function(out, st, map = lapply) {
-  ex <- out$expand_binary; cal0 <- out$calibration; wm <- out$wm; Rc <- wm$Rc
-  rec <- list(status = "inactive", search = ex[intersect(c("active", "reason", "gain", "D", "pair"), names(ex))])
-  if (!isTRUE(ex$active)) { out$calibration$joint <- rec; return(out) }
-  X <- st$X; y <- st$y; p <- ncol(X); ybar <- mean(y); usable <- isTRUE(st$ok) && is.finite(cal0$B_obs)
+## One step: the ridge fit to the covariates and the columns Z of the terms, and the calibration of its whole index.
+## NULL when no usable fit. Otherwise the fit, the calibration, the intercept and slope factor, and the index's parts.
+.wm_binary_joint_step <- function(out, st, defs, Z, map) {
+  X <- st$X; y <- st$y; p <- ncol(X); m <- ncol(Z); wm <- out$wm; Rc <- wm$Rc; ybar <- mean(y)
   BM <- function(v) if (sum(is.finite(v)) < Rc / 2) NA_real_ else mean(v, na.rm = TRUE)
-  rec$first <- cal0[intersect(c("s", "flag", "a", "B_obs", "B_M_s", "grid", "sign_changes", "sd_before", "sd_after", "lambda"), names(cal0))]
-  rec$offset <- list(a = ex$a, b = ex$b, B_M = NA_real_)
-  ## the offset law (first calibration plus the term's offset fit): its CV Brier score on the calibration datasets
-  if (usable) {
-    th0 <- out$theta; stf <- list(b = th0[-1], a1 = th0[1], a_of = function(s) th0[1], lam = st$lam, n = st$n, base = st$base, ex = ex[c("pair", "mu", "sd", "center", "scale", "a", "b")])
-    rec$offset$B_M <- BM(unlist(map(seq_len(Rc), .cal_task, st = stf, out = out, s_values = 1)))
-  }
-  z <- .wm_binary_feature(ex, X)
-  rg <- .ridge_binary(cbind(X, z), y, wm$ridge_rep, wm$ridge_folds, task_seed(st$base, "wm_ridge"))
-  rec$ridge <- rg[c("lambda", "ok", "edge", "cv_brier")]
-  if (!isTRUE(rg$ok) || !all(is.finite(rg$theta))) {                       # no usable fit with the term: the first fit stands, without the term
-    rec$status <- "refit_failed"; out$expand_binary <- list(active = FALSE, reason = "refit_failed", D = ex$D, p = ex$p, gain = ex$gain)
-    out$calibration$joint <- rec; return(out)
-  }
-  rec$status <- "joint"
-  th <- as.numeric(rg$theta); b <- th[1L + seq_len(p)]; cz <- th[p + 2L]; f <- drop(X %*% b) + cz * z
-  a_of <- function(t) { v <- t * f; m <- mean(v); v <- v - m; q <- stats::qlogis(ybar)
-    tryCatch(stats::uniroot(function(a) mean(stats::plogis(a + v)) - ybar, c(q - max(v) - 1, q - min(v) + 1), tol = 1e-12)$root - m, error = function(e) NA_real_) }
-  exj <- ex[c("active", "reason", "D", "p", "gain", "pair", "mu", "sd", "center", "scale")]; exj$a <- 0; exj$b <- cz
-  ## the target: the CV Brier score of the expanded model on the data (the folds the first calibration used, the new fit's penalty)
+  rg <- .ridge_binary(cbind(X, Z), y, wm$ridge_rep, wm$ridge_folds, task_seed(st$base, "wm_ridge"))
+  if (!isTRUE(rg$ok) || !all(is.finite(rg$theta))) return(NULL)
+  th <- as.numeric(rg$theta); b <- th[1L + seq_len(p)]; cz <- th[p + 1L + seq_len(m)]; f <- drop(X %*% b) + drop(Z %*% cz)
+  a_of <- function(t) { v <- t * f; mm <- mean(v); v <- v - mm; q <- stats::qlogis(ybar)
+    tryCatch(stats::uniroot(function(a) mean(stats::plogis(a + v)) - ybar, c(q - max(v) - 1, q - min(v) + 1), tol = 1e-12)$root - mm, error = function(e) NA_real_) }
+  terms <- function(t) lapply(seq_len(m), function(k) c(defs[[k]], list(a = 0, b = t * cz[k])))
+  ## the target: the CV Brier score of the expanded model on the data (the folds the first calibration used, this fit's penalty)
   lam <- rg$lambda; fo <- .wm_sfold(y, task_seed(st$base, "wm_obs_cv"))
-  B_obs <- if (is.null(fo) || !(is.finite(lam) && lam > 0)) NA_real_ else .wm_cvb(cbind(X, z), y, fo, lam)
+  B_obs <- if (is.null(fo) || !(is.finite(lam) && lam > 0)) NA_real_ else .wm_cvb(cbind(X, Z), y, fo, lam)
   cal <- list(s = 1, flag = "", B_obs = B_obs, B_M_s = NA_real_, grid = stats::setNames(rep(NA_real_, length(wm$s_grid)), wm$s_grid),
               sign_changes = NA_integer_, monotone = NA, sd_before = stats::sd(f), sd_after = stats::sd(f), lambda = lam)
   if (max(f) == min(f)) cal$flag <- "constant_index"
@@ -192,7 +189,7 @@ haven_binary_eta <- function(fit, Xnew, eta_native) {
   else if (!is.finite(B_obs)) cal$flag <- "observed_cv_failed"
   else {
     stj <- list(ok = TRUE, cal = cal, b = b, lam = lam, n = st$n, base = st$base, a_of = a_of, a1 = a_of(1), a_grid = vapply(wm$s_grid, a_of, 0),
-                need_hat = FALSE, ex = c(exj[c("pair", "mu", "sd", "center", "scale", "a", "b")], list(fit = TRUE)))
+                need_hat = FALSE, ex = list(terms = terms(1), fit = TRUE))
     if (!is.finite(stj$a1)) cal$flag <- "intercept_failed"
     else {
       G <- do.call(rbind, map(seq_len(Rc), .cal_task, st = stj, out = out, s_values = wm$s_grid))
@@ -200,11 +197,48 @@ haven_binary_eta <- function(fit, Xnew, eta_native) {
       if (is.finite(cal$s) && stj$need_hat) cal$B_M_s <- BM(unlist(map(seq_len(Rc), .cal_task, st = stj, out = out, s_values = cal$s)))
     }
   }
-  rec$crossings <- .wm_cal_crossings(cal$grid, cal$B_obs, wm$s_grid)
+  crossings <- .wm_cal_crossings(cal$grid, cal$B_obs, wm$s_grid)
   t <- cal$s; a_t <- a_of(t)
   if (!is.finite(a_t)) { t <- 1; cal$s <- 1; a_t <- a_of(1); cal$flag <- trimws(paste(cal$flag, "intercept_failed")); if (!is.finite(a_t)) a_t <- th[1] }
-  cal$a <- a_t; cal$sd_after <- t * cal$sd_before; cal$joint <- rec
-  exj$b <- t * cz
-  out$theta <- c(a_t, t * b); out$expand_binary <- exj; out$calibration <- cal; out$ridge_joint <- rg
+  cal$a <- a_t; cal$sd_after <- t * cal$sd_before
+  list(rg = rg, cal = cal, crossings = crossings, theta = c(a_t, t * b), terms = terms(t), eta = a_t + t * f)
+}
+
+## out: the working model after the first calibration and the first search; st: the first calibration's state.
+.wm_binary_joint <- function(out, st, map = lapply) {
+  ex <- out$expand_binary; cal0 <- out$calibration; Rc <- out$wm$Rc; X <- st$X; y <- st$y
+  rec <- list(status = "inactive", search = ex[intersect(c("active", "reason", "gain", "D", "pair"), names(ex))])
+  if (!isTRUE(ex$active)) { out$calibration$joint <- rec; return(out) }
+  usable <- isTRUE(st$ok) && is.finite(cal0$B_obs)
+  BM <- function(v) if (sum(is.finite(v)) < Rc / 2) NA_real_ else mean(v, na.rm = TRUE)
+  rec$first <- cal0[intersect(c("s", "flag", "a", "B_obs", "B_M_s", "grid", "sign_changes", "sd_before", "sd_after", "lambda"), names(cal0))]
+  rec$offset <- list(a = ex$a, b = ex$b, B_M = NA_real_)
+  ## the offset law (first calibration plus the first term's offset fit): its CV Brier score on the calibration datasets
+  if (usable) {
+    th0 <- out$theta; stf <- list(b = th0[-1], a1 = th0[1], a_of = function(s) th0[1], lam = st$lam, n = st$n, base = st$base, ex = ex[c("pair", "mu", "sd", "center", "scale", "a", "b")])
+    rec$offset$B_M <- BM(unlist(map(seq_len(Rc), .cal_task, st = stf, out = out, s_values = 1)))
+  }
+  def <- c("pair", "mu", "sd", "center", "scale"); defs <- list(); Z <- NULL; state <- NULL; steps <- list(); nxt <- ex; D1 <- ex$D
+  repeat {
+    d1 <- nxt[def]; z <- .wm_binary_feature(d1, X)
+    s <- .wm_binary_joint_step(out, st, c(defs, list(d1)), cbind(Z, z), map)
+    if (is.null(s)) { rec$stop <- "refit_failed"; break }                 # no usable fit with this term: the model before it stands
+    defs <- c(defs, list(d1)); Z <- cbind(Z, z); state <- s
+    steps[[length(steps) + 1L]] <- list(pair = as.integer(d1$pair), gain = nxt$gain, lambda = s$rg$lambda, edge = s$rg$edge, cv_brier = s$rg$cv_brier, s = s$cal$s, flag = s$cal$flag,
+                                        B_obs = s$cal$B_obs, B_at_1 = unname(s$cal$grid["1"]), B_M_s = s$cal$B_M_s, crossings = s$crossings, sd_after = s$cal$sd_after)
+    ## the search again, with this calibrated index as the baseline
+    nxt <- tryCatch(haven_binary_fit(X, y, s$eta, skip = do.call(rbind, lapply(defs, function(d) as.integer(d$pair))), D_pen = D1),
+                    error = function(e) list(active = FALSE, reason = paste0("error: ", conditionMessage(e))))
+    if (!isTRUE(nxt$active)) { rec$stop <- nxt$reason; rec$last_gain <- nxt$gain; break }
+  }
+  rec$steps <- steps
+  if (is.null(state)) {                                                    # not even the first term could be fitted: the first fit stands, without the term
+    rec$status <- "refit_failed"; out$expand_binary <- list(active = FALSE, reason = "refit_failed", D = ex$D, p = ex$p, gain = ex$gain)
+    out$calibration$joint <- rec; return(out)
+  }
+  rec$status <- "joint"; rec$ridge <- state$rg[c("lambda", "ok", "edge", "cv_brier")]; rec$crossings <- state$crossings
+  cal <- state$cal; cal$joint <- rec
+  exj <- c(ex[c("active", "reason", "D", "p", "gain")], state$terms[[1]], list(terms = state$terms))   # the first term's fields, as with one term, and all of them
+  out$theta <- state$theta; out$expand_binary <- exj; out$calibration <- cal; out$ridge_joint <- state$rg
   out
 }

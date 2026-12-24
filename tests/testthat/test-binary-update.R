@@ -110,3 +110,55 @@ test_that("haven_runs() takes the refitted working model, records what was done,
   ## a working model fitted without the refit is not taken for it
   expect_error(call(wm_haven(expand = TRUE, refit = TRUE), working_model = r1$working_model), "working_model")
 })
+
+## refit = TRUE, more than one term: the search goes on after each refit and calibration, until no candidate passes
+
+.bin_data2 <- function(n, seed) {
+  set.seed(seed); X <- matrix(rnorm(n * 6L), n, 6L, dimnames = list(NULL, paste0("x", 1:6))); X <- cbind(X, b = rbinom(n, 1, 0.4))
+  list(X = X, y = rbinom(n, 1, plogis(0.5 * X[, 1] + 1.5 * X[, 2] * X[, 3] + 1.3 * X[, 4] * X[, 5])))
+}
+
+test_that("the search skips pairs already chosen, and with no pair to skip it is the search it was", {
+  d <- .bin_data2(800L, 51); f0 <- cvvar:::.wm_fit(wm_haven(), d$X, d$y, TRUE, 9); eta <- f0$theta[1] + drop(d$X %*% f0$theta[-1])
+  s1 <- cvvar:::haven_binary_fit(d$X, d$y, eta); expect_true(s1$active)
+  expect_identical(cvvar:::haven_binary_fit(d$X, d$y, eta, skip = NULL, D_pen = NULL), s1)
+  s2 <- cvvar:::haven_binary_fit(d$X, d$y, eta, skip = matrix(s1$pair, 1L), D_pen = s1$D)
+  expect_false(identical(sort(as.integer(s2$pair)), sort(as.integer(s1$pair)))); expect_identical(s2$D, s1$D - 1L); expect_lt(s2$gain, s1$gain)
+})
+
+test_that("two planted products are both chosen, fitted together and calibrated as one index", {
+  d <- .bin_data2(800L, 51); p <- ncol(d$X)
+  f1 <- cvvar:::.wm_fit(wm_haven(expand = TRUE), d$X, d$y, TRUE, 9); f2 <- cvvar:::.wm_fit(wm_haven(expand = TRUE, refit = TRUE), d$X, d$y, TRUE, 9)
+  ex <- f2$expand_binary; tm <- ex$terms; cal <- f2$calibration; jn <- cal$joint
+  expect_identical(jn$status, "joint"); expect_length(tm, 2L); expect_length(jn$steps, 2L); expect_identical(jn$stop, "penalty")
+  prs <- vapply(tm, function(t) paste(sort(as.integer(t$pair)), collapse = "x"), ""); expect_setequal(prs, c("2x3", "4x5"))
+  expect_identical(tm[[1]][c("pair", "mu", "sd", "center", "scale")], f1$expand_binary[c("pair", "mu", "sd", "center", "scale")])   # the first term is the one the search chose first
+  expect_identical(ex[c("pair", "mu", "sd", "center", "scale", "a", "b")], tm[[1]][c("pair", "mu", "sd", "center", "scale", "a", "b")])
+  ## the law is a(t) + t (X b + c1 Z1 + c2 Z2), (b, c) the ridge fit to the covariates and both terms
+  Z <- do.call(cbind, lapply(tm, function(u) cvvar:::.wm_binary_feature(u, d$X))); rg <- cvvar:::.ridge_binary(cbind(d$X, Z), d$y, 5L, 5L, cvvar:::task_seed(9, "wm_ridge"))
+  expect_equal(f2$ridge_joint, rg); t <- cal$s
+  expect_equal(f2$theta[-1], t * rg$theta[1 + seq_len(p)]); expect_equal(vapply(tm, function(u) u$b, 0), t * rg$theta[p + 1 + 1:2]); expect_identical(vapply(tm, function(u) u$a, 0), c(0, 0))
+  eta <- f2$theta[1] + drop(d$X %*% f2$theta[-1]) + cvvar:::.wm_binary_extra(ex, d$X)
+  expect_lt(abs(mean(plogis(eta)) - mean(d$y)), 1e-8); expect_equal(eta - f2$theta[1], t * drop(cbind(d$X, Z) %*% rg$theta[-1]))
+  ## the target is the CV Brier score of ridge on the covariates and both terms, and the equation holds at the returned factor
+  fo <- cvvar:::.wm_sfold(d$y, cvvar:::task_seed(9, "wm_obs_cv")); expect_equal(cal$B_obs, cvvar:::.wm_cvb(cbind(d$X, Z), d$y, fo, rg$lambda))
+  expect_true(any(abs(jn$crossings - t) < 1e-12)); expect_lt(abs(cal$B_M_s - cal$B_obs), 0.25 * diff(range(cal$grid)))
+  expect_lt(jn$steps[[2]]$B_obs, jn$steps[[1]]$B_obs)                         # the second term lowers the observed Brier score
+  ## a large draw gives both coefficients back
+  big <- cvvar:::.wm_synthetic(f2, 60000L, 9, 5L); eb <- f2$theta[1] + drop(big$X %*% f2$theta[-1]); H <- do.call(cbind, lapply(tm, function(u) cvvar:::.wm_binary_feature(u, big$X)))
+  cf <- unname(coef(glm(big$y ~ H, offset = eb, family = binomial()))); expect_lt(abs(cf[1]), 0.1); expect_lt(max(abs(cf[2:3] - vapply(tm, function(u) u$b, 0))), 0.15)
+})
+
+test_that("draws and calibration tasks take several terms", {
+  d <- .bin_data(500L, 41); f0 <- cvvar:::.wm_fit(wm_haven(), d$X, d$y, TRUE, 3)
+  t1 <- list(pair = c(2L, 3L), mu = c(0.1, -0.2), sd = c(0.9, 1.1), center = 0.05, scale = 0.8, a = 0.3, b = 0.7); t2 <- list(pair = c(1L, 1L), mu = c(0, 0), sd = c(1, 1), center = 1, scale = 1.4, a = 0, b = -0.4)
+  fa <- f0; fa$expand_binary <- c(list(active = TRUE), t1); fb <- f0; fb$expand_binary <- list(active = TRUE, terms = list(t1))
+  expect_identical(cvvar:::.wm_synthetic(fb, 200L, 3, 4L), cvvar:::.wm_synthetic(fa, 200L, 3, 4L))             # one term either way
+  t0 <- t2; t0$b <- 0; t0$a <- 0; fc <- f0; fc$expand_binary <- list(active = TRUE, terms = list(t1, t0))
+  expect_identical(cvvar:::.wm_synthetic(fc, 200L, 3, 4L), cvvar:::.wm_synthetic(fa, 200L, 3, 4L))             # a term with no coefficient changes nothing
+  fd <- f0; fd$expand_binary <- list(active = TRUE, terms = list(t1, t2)); expect_false(identical(cvvar:::.wm_synthetic(fd, 200L, 3, 4L)$y, cvvar:::.wm_synthetic(fa, 200L, 3, 4L)$y))
+  expect_equal(cvvar:::.wm_binary_extra(fd$expand_binary, d$X), cvvar:::.wm_binary_extra(c(list(active = TRUE), t1), d$X) + cvvar:::.wm_binary_extra(c(list(active = TRUE), t2), d$X))
+  g <- cvvar:::.wm_fit(wm_haven(expand = TRUE), d$X, d$y, TRUE, 5, calibrate = FALSE); st <- g$cal_setup
+  for (r in 1:2) for (fit in c(FALSE, TRUE)) { s2 <- st; s2$ex <- list(terms = list(t1, t2), fit = fit)
+    v <- cvvar:::.wm_cal_r(s2, g, r, g$wm$s_grid); expect_equal(v, cvvar:::.wm_cal_r_r(s2, g, r, g$wm$s_grid)) }
+})

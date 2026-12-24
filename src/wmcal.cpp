@@ -54,8 +54,8 @@ std::vector<int> folds_of(rrng::MT& g, const std::vector<int>& idx, int nf, std:
 // Binary calibration dataset r (.wm_cal_r()): its CV Brier score at each slope factor s with intercept a; NA where
 // a class has fewer than 2 observations for the folds.
 // ex (wm_haven(expand = TRUE, refit = TRUE), R/wm_binary.R): a product or square of two standardized covariates that is
-// part of the index, a + b * (z1 * z2 - center) / scale. With ex$fit the ridge fit whose CV Brier score is returned has
-// the term as one more covariate; without it that fit stays on the covariates alone.
+// part of the index, a + b * (z1 * z2 - center) / scale, or several of them in ex$terms. With ex$fit the ridge fit whose
+// CV Brier score is returned has the terms as further covariates; without it that fit stays on the covariates alone.
 // [[Rcpp::export(.wm_cal_r_cpp)]]
 Rcpp::NumericVector wm_cal_r_cpp(const Rcpp::List& xg, SEXP smooth, const arma::vec& b, double a1, const arma::vec& a, const arma::vec& s,
                                  double lambda, int n, double base, int r, SEXP ex = R_NilValue) {
@@ -63,12 +63,16 @@ Rcpp::NumericVector wm_cal_r_cpp(const Rcpp::List& xg, SEXP smooth, const arma::
   arma::mat Xs = cal_covariates(xg, smooth, n, g, seeds::task(base, "smooth_x", r, 2));
   arma::vec U(n); for (int i = 0; i < n; ++i) U[i] = g.unif_rand();
   std::vector<double> xbv = matprod(Xs.memptr(), n, Xs.n_cols, b.memptr(), b.n_elem, 1); arma::vec xbs(xbv);
-  bool fit_term = false; arma::vec zc;
+  bool fit_term = false; arma::mat zc;                     // one column for each term (ex itself, or the terms of ex$terms)
   if (!Rf_isNull(ex)) {
-    const Rcpp::List e(ex); const Rcpp::IntegerVector pr2 = e["pair"]; const Rcpp::NumericVector mu = e["mu"], sd = e["sd"];
-    const double ea = e["a"], eb = e["b"], ec = e["center"], es = e["scale"]; const int j1 = pr2[0] - 1, j2 = pr2[1] - 1;
-    zc.set_size(n);
-    for (int i = 0; i < n; ++i) { zc[i] = (((Xs(i, j1) - mu[0]) / sd[0]) * ((Xs(i, j2) - mu[1]) / sd[1]) - ec) / es; xbs[i] += ea + eb * zc[i]; }
+    const Rcpp::List e(ex); const bool many = e.containsElementNamed("terms") && !Rf_isNull(e["terms"]);
+    const Rcpp::List tl = many ? Rcpp::List(e["terms"]) : Rcpp::List::create(e); const int nt = tl.size();
+    zc.set_size(n, nt);
+    for (int k = 0; k < nt; ++k) {
+      const Rcpp::List t = tl[k]; const Rcpp::IntegerVector pr2 = t["pair"]; const Rcpp::NumericVector mu = t["mu"], sd = t["sd"];
+      const double ea = t["a"], eb = t["b"], ec = t["center"], es = t["scale"]; const int j1 = pr2[0] - 1, j2 = pr2[1] - 1;
+      for (int i = 0; i < n; ++i) { zc(i, k) = (((Xs(i, j1) - mu[0]) / sd[0]) * ((Xs(i, j2) - mu[1]) / sd[1]) - ec) / es; xbs[i] += ea + eb * zc(i, k); }
+    }
     fit_term = e.containsElementNamed("fit") && Rcpp::as<bool>(e["fit"]);
   }
   std::vector<int> cases, controls; for (int i = 0; i < n; ++i) (U[i] < R::plogis(a1 + xbs[i], 0.0, 1.0, 1, 0) ? cases : controls).push_back(i);

@@ -40,8 +40,8 @@ to the log odds of a binary outcome's working model (see Details).}
 continuous, positive or binary outcome's working model (see Details).}
 
 \item{refit}{With \code{expand = TRUE}, binary outcomes: fit the ridge model
-again with the chosen term among its covariates and calibrate the slope
-of the whole index (see Details).}
+again with the chosen terms among its covariates, calibrate the slope
+of the whole index, and search on until no term passes (see Details).}
 }
 \value{
 An object of class \code{cv_working_model}.
@@ -81,16 +81,20 @@ working model, chosen by penalized likelihood with the fitted log odds as
 an offset. Count outcomes are not changed.
 
 With \code{refit = TRUE} as well (experimental, binary outcomes only) a term
-that was chosen is not added to the calibrated fit as it stands. The ridge
-logistic model is fitted again to the covariates and the term together,
-with its penalty chosen again on the same folds, and the slope factor of
-that whole index, term included, is calibrated by the procedure that
+that was chosen is not added to the calibrated fit as it stands, and the
+search goes forward as it does for a continuous outcome. The ridge
+logistic model is fitted again to the covariates and the terms chosen so
+far, with its penalty chosen again on the same folds, and the slope factor
+of that whole index, terms included, is calibrated by the procedure that
 calibrated the slope factor of the covariates, with the expanded model in
 the place of the first one: on the same calibration datasets, the
 cross-validated Brier score of the ridge fit to the covariates and the
-term is matched to its value on the data. The first fit's slopes and the
-coefficient from the offset fit are dropped. Nothing changes when no term
-was chosen.
+terms is matched to its value on the data. The search is then run again
+with that calibrated fit as its baseline, over the candidates not yet
+chosen and with the same rule; a candidate that passes is the next term,
+and the steps repeat until none does. The first fit's slopes and the
+coefficients from the offset fits are dropped. Nothing changes when the
+first search chose nothing.
 
 With \code{mixture = TRUE} (experimental) the covariates of a continuous,
 positive or binary outcome's working model are drawn from a mixture: the latent

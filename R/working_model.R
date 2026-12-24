@@ -42,16 +42,20 @@
 #' an offset. Count outcomes are not changed.
 #'
 #' With `refit = TRUE` as well (experimental, binary outcomes only) a term
-#' that was chosen is not added to the calibrated fit as it stands. The ridge
-#' logistic model is fitted again to the covariates and the term together,
-#' with its penalty chosen again on the same folds, and the slope factor of
-#' that whole index, term included, is calibrated by the procedure that
+#' that was chosen is not added to the calibrated fit as it stands, and the
+#' search goes forward as it does for a continuous outcome. The ridge
+#' logistic model is fitted again to the covariates and the terms chosen so
+#' far, with its penalty chosen again on the same folds, and the slope factor
+#' of that whole index, terms included, is calibrated by the procedure that
 #' calibrated the slope factor of the covariates, with the expanded model in
 #' the place of the first one: on the same calibration datasets, the
 #' cross-validated Brier score of the ridge fit to the covariates and the
-#' term is matched to its value on the data. The first fit's slopes and the
-#' coefficient from the offset fit are dropped. Nothing changes when no term
-#' was chosen.
+#' terms is matched to its value on the data. The search is then run again
+#' with that calibrated fit as its baseline, over the candidates not yet
+#' chosen and with the same rule; a candidate that passes is the next term,
+#' and the steps repeat until none does. The first fit's slopes and the
+#' coefficients from the offset fits are dropped. Nothing changes when the
+#' first search chose nothing.
 #'
 #' With `mixture = TRUE` (experimental) the covariates of a continuous,
 #' positive or binary outcome's working model are drawn from a mixture: the latent
@@ -80,8 +84,8 @@
 #' @param mixture Search for a covariance mixture for the covariates of a
 #'   continuous, positive or binary outcome's working model (see Details).
 #' @param refit With `expand = TRUE`, binary outcomes: fit the ridge model
-#'   again with the chosen term among its covariates and calibrate the slope
-#'   of the whole index (see Details).
+#'   again with the chosen terms among its covariates, calibrate the slope
+#'   of the whole index, and search on until no term passes (see Details).
 #' @return An object of class `cv_working_model`.
 #' @export
 wm_haven <- function(smooth = TRUE, Rc = 40L, s_grid = c(0.5, 0.7, 0.85, 1, 1.2, 1.5, 2, 2.5, 3, 4),
@@ -231,11 +235,13 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
   .set_task_seed(task_seed(st$base, "wm_cal_data", r)); Xs <- .xgen_draw(out$xgen, n)
   if (out$wm$smooth) Xs <- .smooth_x(Xs, out$smooth, task_seed(st$base, "smooth_x", r, 2))
   U <- stats::runif(n); xbs <- drop(Xs %*% b)
-  if (!is.null(st$ex)) xbs <- xbs + st$ex$a + st$ex$b * .wm_binary_feature(st$ex, Xs)   # refit = TRUE: the term is part of the index
+  tm <- if (is.null(st$ex)) NULL else if (!is.null(st$ex$terms)) st$ex$terms else list(st$ex)   # refit = TRUE: the terms are part of the index
+  Zs <- if (length(tm)) do.call(cbind, lapply(tm, function(t) .wm_binary_feature(t, Xs))) else NULL
+  for (k in seq_along(tm)) xbs <- xbs + tm[[k]]$a + tm[[k]]$b * Zs[, k]
   y1 <- as.integer(U < stats::plogis(st$a1 + xbs)); fid <- .wm_sfold(y1, task_seed(st$base, "wm_cal_folds", r))
   if (is.null(fid)) return(rep(NA_real_, length(s_values)))
   a <- if (identical(s_values, out$wm$s_grid)) st$a_grid else vapply(s_values, st$a_of, 0)
-  .ridge_cal_brier(if (isTRUE(st$ex$fit)) cbind(Xs, .wm_binary_feature(st$ex, Xs)) else Xs, U, xbs, a, s_values, as.integer(fid), st$lam)
+  .ridge_cal_brier(if (isTRUE(st$ex$fit)) cbind(Xs, Zs) else Xs, U, xbs, a, s_values, as.integer(fid), st$lam)
 }
 ## B_M on the grid from the Rc x grid matrix G, and the root.
 .wm_cal_root <- function(st, out, G) {
@@ -272,7 +278,7 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
 ## wm_haven(), continuous outcome.
 .wm_haven_continuous <- function(out, X, y, base) {
   wm <- out$wm; rg <- out$ridge
-  e <- y - rg$beta0 - drop(X %*% rg$beta) - .wm_extra_mean(out$expand, X); e2 <- e^2; fl <- wm$floor * mean(e2); le <- log(pmax(e2, fl))
+  e <- y - rg$beta0 - drop(X %*% rg$beta) - .wm_extra_mean(out[["expand"]], X); e2 <- e^2; fl <- wm$floor * mean(e2); le <- log(pmax(e2, fl))
   vm <- .ridge_continuous(X, le, wm$ridge_rep, wm$ridge_folds, task_seed(base, "wm_obs_cv"))
   gi <- vm$beta0 + drop(X %*% vm$beta); c2 <- rg$sigma^2 / mean(exp(gi)); sig_i <- sqrt(c2 * exp(gi))
   u <- e / sig_i; u <- (u - mean(u)) / stats::sd(u)
@@ -327,7 +333,7 @@ print.cv_working_model <- function(x, ...) { cat("Working model:", x$name, "\n")
 ## A draw of src/wmdraw.cpp holds the ridge mean of the covariates; the products' part is added here (to the log of a
 ## positive outcome).
 .wm_add_extra <- function(fw, d) {
-  ex <- fw$expand; if (is.null(ex) || !length(ex$gamma) || is.null(d$y)) return(d)
+  ex <- fw[["expand"]]; if (is.null(ex) || !length(ex$gamma) || is.null(d$y)) return(d)    # the exact name: `$expand` would also find a binary outcome's expand_binary
   a <- .wm_extra_mean(ex, d$X)
   d$y <- if (identical(fw$kind, "positive")) d$y * exp(a) else d$y + a
   d
